@@ -153,45 +153,52 @@ impl UnitTool {
             return actions;
         }
 
-        let Some(tree) = document(e).map(VmdDocument::tree) else {
-            gui::text_wrapped("Open a unit (the Units panel) or a definition to dress it by body part.");
-            gui::end();
-            return actions;
-        };
-
-        // How it works, and the camera: the whole figure, the head, the back (a rider's, high on the mount).
-        gui::text_disabled("Pick a body part, then click a picture to try it on. Keep it, or Put back.");
-        let mounted = self.models.first().is_some_and(|m| m.mount.is_some());
-        let units = e.scene.game_units.max(1e-3);
-        for (n, (label, yaw, dist, height)) in [
-            ("Whole", std::f32::consts::PI + 0.6, if mounted { 6.5 } else { 4.5 }, if mounted { 1.5 } else { 1.0 }),
-            ("Head", std::f32::consts::PI + 0.3, 1.3, if mounted { 2.4 } else { 1.65 }),
-            ("Back", 0.6, if mounted { 6.5 } else { 4.5 }, if mounted { 1.5 } else { 1.0 }),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            if n > 0 {
-                gui::same_line();
-            }
-
-            if gui::small_button(&format!("{label}##dress_view")) {
-                e.viewport.controller().set_orbit(yaw, 0.15, dist / units, Float3::new(0.0, height / units, 0.0));
+        // The panels: the 3D view closed (its tab's X) leaves Dress up nothing to show on; Arrange puts them all back.
+        if !e.panels.viewport {
+            gui::text_colored(theme::warning(), &format!("{} The 3D view is closed.", icons::TRIANGLE_ALERT));
+            gui::same_line();
+            if gui::small_button("Show the 3D view##dress_viewport") {
+                e.panels.viewport = true;
             }
         }
 
-        if gui::is_item_hovered() {
-            gui::set_tooltip("The camera on the soldier. Right-drag turns it, the wheel zooms.");
-        }
-
-        gui::same_line();
         if gui::small_button(&format!("{} Arrange panels##dress_layout", icons::LAYOUT_PANEL_TOP)) {
+            e.panels.viewport = true;
             e.reset_layout();
         }
 
         if gui::is_item_hovered() {
-            gui::set_tooltip("Put the panels back as the Unit tool has them: Dress up beside the 3D view (View > Reset layout).");
+            gui::set_tooltip("Put the panels back as the Unit tool has them: the 3D view, Dress up beside it (View > Reset layout).");
         }
+
+        let Some(tree) = document(e).map(VmdDocument::tree) else {
+            gui::separator();
+            gui::text_wrapped(
+                "Pick a unit in the Units list (bottom left: type a name in its filter, then click the unit), or a file in Unit files. Then pick a body part here and click pictures to try them on.",
+            );
+            gui::end();
+            return actions;
+        };
+
+        // The camera: the whole figure, the head, the back (a rider's higher, from further).
+        let mounted = self.models.first().is_some_and(|m| m.mount.is_some());
+        let units = e.scene.game_units.max(1e-3);
+        for (label, yaw, dist, height) in [
+            ("Whole", std::f32::consts::PI + 0.6, if mounted { 6.5 } else { 4.5 }, if mounted { 1.5 } else { 1.0 }),
+            ("Head", std::f32::consts::PI + 0.3, 1.3, if mounted { 2.4 } else { 1.65 }),
+            ("Back", 0.6, if mounted { 6.5 } else { 4.5 }, if mounted { 1.5 } else { 1.0 }),
+        ] {
+            gui::same_line();
+            if gui::small_button(&format!("{label}##dress_view")) {
+                e.viewport.controller().set_orbit(yaw, 0.15, dist / units, Float3::new(0.0, height / units, 0.0));
+            }
+
+            if gui::is_item_hovered() {
+                gui::set_tooltip("The camera on the soldier. Right-drag turns it, the wheel zooms.");
+            }
+        }
+
+        gui::text_disabled("Pick a body part, then click a picture to try it on. Keep it, or Put back.");
 
         // A mounted unit: its soldier or its mount, each its own definition, opened on the same unit (asked about first when the open one has
         // unsaved changes, as any opening is).
