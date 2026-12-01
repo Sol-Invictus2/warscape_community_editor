@@ -106,6 +106,39 @@ impl Flow {
 }
 
 impl UnitTool {
+    /// A slot for a kind of part, beside the definition's other body slots (in `base`'s group, as units have them), named and hung from
+    /// the attach point the game's slots of that kind most have ([`crate::wardrobe::Wardrobe::usual_slot`]); one undo entry. It is shown
+    /// at once, empty, its wardrobe below.
+    pub(super) fn add_body_part(&mut self, e: &mut Editor, tree: &VariantMeshFile, slots: &[(NodePath, Kind)], kind: Kind) {
+        let Some((name, point)) = self.wardrobe.as_ref().and_then(|w| w.usual_slot(kind)) else {
+            e.status(&format!("the game's definitions have no {} slot to copy", kind.label().to_lowercase()), true);
+            return;
+        };
+
+        let parent: NodePath = slots.first().map(|(p, _)| p[..p.len() - 1].to_vec()).unwrap_or_default();
+        let mesh = match tree.node(&parent) {
+            Some(Node::Mesh(m)) if !parent.is_empty() => m.element,
+            _ => tree.root.element,
+        };
+        let Some(d) = document(e) else { return };
+        match d.structural(&crate::document::Structural::AddSlot(name.clone()), mesh) {
+            Ok(Some(new)) => {
+                if let Some(point) = &point {
+                    d.set_value(new, "attach_point", point, 0);
+                    d.join_last(2, &format!("Add slot {name}"));
+                }
+
+                let path = d.tree().path_of(new);
+                self.dress_kind = Some(kind);
+                self.dress_slot.clone_from(&path);
+                self.selected = path;
+            }
+
+            Ok(None) => {}
+            Err(error) => e.status(&error, true),
+        }
+    }
+
     pub(super) fn draw_dress(&mut self, e: &mut Editor) -> Vec<Action> {
         let mut actions = vec![];
         if !gui::begin("Dress up", None, 0) {
@@ -180,6 +213,39 @@ impl UnitTool {
 
         if gui::is_item_hovered() {
             gui::set_tooltip("Another soldier: each slot picks again (a new seed).");
+        }
+
+        // The body parts the definition has no slot for (a man's or a mount's, as it is): a slot added as the game's units have it.
+        let mount = kinds.iter().any(|k| k.is_mount());
+        let missing: Vec<Kind> =
+            Kind::ALL.iter().copied().filter(|k| *k != Kind::Other && k.is_mount() == mount && !kinds.contains(k)).collect();
+        let mut add = None;
+        if !missing.is_empty() {
+            let label = format!("{} Add", icons::PLUS);
+            flow.place(gui::button_width(&label));
+            if gui::button(&label) {
+                gui::open_popup("##dress_add");
+            }
+
+            if gui::is_item_hovered() {
+                gui::set_tooltip("A body part this one has no slot for: a new slot, named and hung as the game's units have it.");
+            }
+
+            if gui::begin_popup("##dress_add") {
+                for k in &missing {
+                    if gui::selectable(k.label(), false, 0) {
+                        add = Some(*k);
+                    }
+                }
+
+                gui::end_popup();
+            }
+        }
+
+        if let Some(k) = add {
+            self.add_body_part(e, &tree, &slots, k);
+            gui::end();
+            return actions;
         }
 
         // The kind's slot; several of one kind (a torso and an armour slot) are picked between.

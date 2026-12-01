@@ -62,6 +62,31 @@ impl Kind {
         Kind::Other,
     ];
 
+    /// The slot name a new slot of the kind gets when none of the game's says the kind ([`kind_of_slot_name`] reads it back as the kind).
+    pub fn slot_name(self) -> &'static str {
+        match self {
+            Kind::Helmet => "helmets",
+            Kind::NeckFace => "neck",
+            Kind::Head => "skin",
+            Kind::Body => "torso",
+            Kind::Coat => "clothing",
+            Kind::Shoulders => "shoulders",
+            Kind::Arms => "vambraces",
+            Kind::Belt => "belts",
+            Kind::Legs => "greaves",
+            Kind::Boots => "shoes",
+            Kind::Cloak => "cloaks",
+            Kind::Quiver => "quivers",
+            Kind::Weapon => "weapon_1",
+            Kind::Shield => "shield",
+            Kind::Horse => "bodyparts",
+            Kind::HorseArmour => "barding",
+            Kind::Saddle => "saddle",
+            Kind::Bridle => "bridle",
+            Kind::Other => "props",
+        }
+    }
+
     /// A mount's part.
     pub fn is_mount(self) -> bool {
         matches!(self, Kind::Horse | Kind::HorseArmour | Kind::Saddle | Kind::Bridle)
@@ -296,6 +321,11 @@ pub struct Wardrobe {
 
     /// Per kind, every part of it whatever slot holds it, once each (as the slot name that holds it most has it), most worn first.
     kinds: HashMap<Kind, Vec<KindEntry>>,
+
+    /// How many slots of each name hold each kind ([`kind_of_slot`]), and hang from each attach point (`""`: none): what a new slot of a
+    /// kind is named and hung from.
+    names_of_kind: HashMap<Kind, HashMap<String, usize>>,
+    points: HashMap<String, HashMap<String, usize>>,
 }
 
 impl Wardrobe {
@@ -307,6 +337,12 @@ impl Wardrobe {
     fn mesh(&mut self, file: &VariantMeshFile, mesh: &VariantMesh) {
         for slot in &mesh.slots {
             let name = slot.name.to_lowercase();
+            if let Some(kind) = kind_of_slot(slot) {
+                *self.names_of_kind.entry(kind).or_default().entry(name.clone()).or_default() += 1;
+            }
+
+            let point = slot.attach_point.as_deref().map(str::trim).unwrap_or_default().to_owned();
+            *self.points.entry(name.clone()).or_default().entry(point).or_default() += 1;
             for a in &slot.alternatives {
                 let (element, path) = match a {
                     Alternative::Mesh(m) => (m.element, m.model.as_deref().map(str::trim).filter(|m| !m.is_empty())),
@@ -381,6 +417,32 @@ impl Wardrobe {
         self.kinds.get(&kind).map_or_else(Vec::new, |list| list.iter().map(|e| (&self.slots[&e.slot][e.index], e.count)).collect())
     }
 
+    /// The slot name the game's definitions most give a kind (`cloaks`, `weapon_1`), and the attach point slots of that name most hang
+    /// from (`None`: none, skinned to the body): a new slot for the kind, as the game's are.
+    pub fn usual_slot(&self, kind: Kind) -> Option<(String, Option<String>)> {
+        let names = self.names_of_kind.get(&kind)?;
+        // A name that says the kind first, so the new, empty slot is that kind too ([`kind_of_slot_name`]).
+        let best = |say: bool| {
+            names
+                .iter()
+                .filter(|(n, _)| !say || kind_of_slot_name(n) == Some(kind))
+                .max_by(|a, b| a.1.cmp(b.1).then_with(|| b.0.cmp(a.0)))
+                .map(|(n, _)| n.clone())
+        };
+        // None says it (the game keeps quivers in `props`): the kind's own name, hung as the slots that hold it most are.
+        let (name, from) = match best(true) {
+            Some(name) => (name.clone(), name),
+            None => (kind.slot_name().to_owned(), best(false)?),
+        };
+        let point = self
+            .points
+            .get(&from)
+            .and_then(|p| p.iter().max_by(|a, b| a.1.cmp(b.1).then_with(|| b.0.cmp(a.0))))
+            .map(|(p, _)| p.clone())
+            .filter(|p| !p.is_empty());
+        Some((name, point))
+    }
+
     /// A part by its file (normalized), from any slot name: the one the most slots hold it in.
     pub fn by_file(&self, file: &str) -> Option<&Part> {
         self.slots.values().flatten().filter(|p| p.file == file).max_by_key(|p| p.count)
@@ -425,6 +487,11 @@ mod tests {
         assert_eq!(helmets, [("m/helmets/b.rigid_model_v2", 3), ("m/helmets/a.rigid_model_v2", 1)], "once each, every slot's count");
         assert_eq!(w.by_file("m/helmets/b.rigid_model_v2").map(|p| p.count), Some(2), "as the slot holding it most has it");
         assert_eq!(w.of_kind(Kind::Cloak).len(), 1);
+        assert_eq!(w.usual_slot(Kind::Cloak), Some(("cloak".to_owned(), None)));
+        assert_eq!(w.usual_slot(Kind::Helmet).map(|(n, _)| n), Some("helmets".to_owned()), "the name most slots of the kind have");
+        for k in Kind::ALL {
+            assert!(k == Kind::HorseArmour || super::kind_of_slot_name(k.slot_name()) == Some(k), "{k:?}'s own slot name reads back");
+        }
         assert!(w.of_kind(Kind::Boots).is_empty());
     }
 

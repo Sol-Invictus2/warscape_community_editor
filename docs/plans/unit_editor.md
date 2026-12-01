@@ -133,6 +133,9 @@ Horses in Dress up (2026-12-01, Unit Maker's Horse tab, the looks half): Soldier
 its mount's; the mount's parts by kind (Horse, Horse armour, Saddles, Bridles & reins). Left for later, when asked for: the horse's type
 (`battle_entities`: speed, charge, health, weight) and a unit's own copy of its mount (a `mounts` row and `land_units.mount`), as stats are.
 
+Dress up, more of Unit Maker (2026-12-01): *Add* for a body part with no slot (named and hung as the game's slots of the kind most are);
+a unit picked in Units brings Dress up to the front.
+
 ## What the build found
 
 - **A part's file** (a helmet's, a shield's: most definitions are parts, docs/re/units.md, "Assembly") worn alone floats in the air. `Pins::focus` names the file the paths are in, wherever it is referenced,

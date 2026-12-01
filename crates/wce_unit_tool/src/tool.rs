@@ -1124,6 +1124,11 @@ impl UnitTool {
                 }
 
                 Action::OpenUnit(..) | Action::OpenOn(..) => {
+                    // A unit picked from the list: Dress up comes to the front, to dress it.
+                    if matches!(action, Action::OpenUnit(..)) && gui::window_exists("Dress up") {
+                        gui::set_window_focus("Dress up");
+                    }
+
                     let (path, unit, faction) = match action {
                         Action::OpenOn(path, unit, faction) => (path, unit, faction),
                         Action::OpenUnit(unit, faction) => {
@@ -2927,7 +2932,7 @@ fn register(c: &mut CommandRegistry<Editor>) {
 
     c.add(
         "unit_dress",
-        "unit_dress [kind|soldier|horse]",
+        "unit_dress [kind|soldier|horse|add <kind>]",
         "the Dress up panel's slots and their kinds, show a kind (Helmets, Cloaks...), or dress the unit's soldier or its mount",
         |e, a| {
             let want = a.join(" ").to_lowercase();
@@ -2942,6 +2947,23 @@ fn register(c: &mut CommandRegistry<Editor>) {
 
                 let Some(tree) = document(e).map(VmdDocument::tree) else { return fail("no definition open") };
                 let slots = dress::dress_slots(&tree);
+                if let Some(what) = want.strip_prefix("add ") {
+                    let Some(kind) = Kind::ALL.iter().copied().find(|k| k.label().to_lowercase().starts_with(what)) else {
+                        return fail("no such kind");
+                    };
+                    t.add_body_part(e, &tree, &slots, kind);
+                    let tree = document(e).map(VmdDocument::tree).unwrap_or(tree);
+                    let added = t.dress_slot.as_ref().and_then(|p| match tree.node(p) {
+                        Some(Node::Slot(s)) => {
+                            let at = p.iter().map(ToString::to_string).collect::<Vec<_>>().join("/");
+                            Some(format!("{at} {} on {}", s.name, s.attach_point.as_deref().unwrap_or("the body")))
+                        }
+
+                        _ => None,
+                    });
+                    return added.map_or_else(|| fail("nothing added"), ok);
+                }
+
                 if !want.is_empty() {
                     let Some(kind) = Kind::ALL.iter().copied().find(|k| k.label().to_lowercase().starts_with(&want)) else {
                         return fail("no such kind");
