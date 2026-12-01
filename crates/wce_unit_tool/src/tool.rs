@@ -140,6 +140,9 @@ enum Action {
     Pin(NodePath, Option<SlotPin>),
     Open(String),
     OpenUnit(String, String),
+
+    /// A definition opened on a unit (its mount's, from Dress up), as `OpenUnit` opens the unit's own.
+    OpenOn(String, String, String),
 }
 
 pub struct UnitTool {
@@ -1120,10 +1123,17 @@ impl UnitTool {
                     }
                 }
 
-                Action::OpenUnit(unit, faction) => {
-                    let Some(c) = self.catalog.clone() else { continue };
-                    let Some(entry) = c.entry(&unit, &faction) else { continue };
-                    let path = variant_path(&entry.variant);
+                Action::OpenUnit(..) | Action::OpenOn(..) => {
+                    let (path, unit, faction) = match action {
+                        Action::OpenOn(path, unit, faction) => (path, unit, faction),
+                        Action::OpenUnit(unit, faction) => {
+                            let Some(c) = self.catalog.clone() else { continue };
+                            let Some(entry) = c.entry(&unit, &faction) else { continue };
+                            (variant_path(&entry.variant), unit, faction)
+                        }
+
+                        _ => continue,
+                    };
                     let open =
                         e.docs.of_tool(UNIT_TOOL_ID).and_then(|id| e.docs.find_as::<VmdDocument>(id)).map(|d| d.source().vfs_path.clone());
                     if open.as_deref() == Some(path.as_str()) {
@@ -2887,7 +2897,7 @@ fn register(c: &mut CommandRegistry<Editor>) {
                 let parts = wardrobe.parts(&slot.name);
                 let part = match what.parse::<usize>() {
                     Ok(n) if n > 0 => parts.get(n - 1),
-                    _ => parts.iter().find(|p| p.file == normalize(&what)),
+                    _ => parts.iter().find(|p| p.file == normalize(&what)).or_else(|| wardrobe.by_file(&normalize(&what))),
                 };
                 let Some(part) = part else { return fail(format!("no such part among the {} of '{}'", parts.len(), slot.name)) };
                 let file = part.file.clone();
@@ -2915,32 +2925,45 @@ fn register(c: &mut CommandRegistry<Editor>) {
         },
     );
 
-    c.add("unit_dress", "unit_dress [kind]", "the Dress up panel's slots and their kinds, or show a kind (Helmets, Cloaks...)", |e, a| {
-        let want = a.join(" ").to_lowercase();
-        with_unit(e, |t, e| {
-            let Some(tree) = document(e).map(VmdDocument::tree) else { return fail("no definition open") };
-            let slots = dress::dress_slots(&tree);
-            if !want.is_empty() {
-                let Some(kind) = Kind::ALL.iter().copied().find(|k| k.label().to_lowercase().starts_with(&want)) else {
-                    return fail("no such kind");
-                };
-                t.dress_kind = Some(kind);
-                t.dress_slot = None;
-            }
+    c.add(
+        "unit_dress",
+        "unit_dress [kind|soldier|horse]",
+        "the Dress up panel's slots and their kinds, show a kind (Helmets, Cloaks...), or dress the unit's soldier or its mount",
+        |e, a| {
+            let want = a.join(" ").to_lowercase();
+            with_unit(e, |t, e| {
+                if want == "soldier" || want == "horse" {
+                    let (own, mount) = t.unit_files();
+                    let Some(path) = (if want == "horse" { mount } else { own }) else { return fail(format!("the unit has no {want}")) };
+                    let (unit, faction) = (t.unit.clone(), t.faction.clone());
+                    t.apply(e, vec![Action::OpenOn(path.clone(), unit, faction)]);
+                    return ok(path);
+                }
 
-            let lines: Vec<String> = slots
-                .iter()
-                .map(|(p, k)| {
-                    let name = match tree.node(p) {
-                        Some(Node::Slot(s)) => s.name.clone(),
-                        _ => String::new(),
+                let Some(tree) = document(e).map(VmdDocument::tree) else { return fail("no definition open") };
+                let slots = dress::dress_slots(&tree);
+                if !want.is_empty() {
+                    let Some(kind) = Kind::ALL.iter().copied().find(|k| k.label().to_lowercase().starts_with(&want)) else {
+                        return fail("no such kind");
                     };
-                    format!("{} {name}: {}", p.iter().map(ToString::to_string).collect::<Vec<_>>().join("/"), k.label())
-                })
-                .collect();
-            ok(lines.join("; "))
-        })
-    });
+                    t.dress_kind = Some(kind);
+                    t.dress_slot = None;
+                }
+
+                let lines: Vec<String> = slots
+                    .iter()
+                    .map(|(p, k)| {
+                        let name = match tree.node(p) {
+                            Some(Node::Slot(s)) => s.name.clone(),
+                            _ => String::new(),
+                        };
+                        format!("{} {name}: {}", p.iter().map(ToString::to_string).collect::<Vec<_>>().join("/"), k.label())
+                    })
+                    .collect();
+                ok(lines.join("; "))
+            })
+        },
+    );
 
     c.add("unit_set", "unit_set <attribute> <value>", "set an attribute of the selected node (one undo entry)", |e, a| {
         let (Some(name), Some(value)) = (a.first().cloned(), a.get(1).cloned()) else { return fail("usage: unit_set <attribute> <value>") };

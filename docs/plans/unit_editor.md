@@ -129,6 +129,10 @@ Dress up (2026-12-01, the user: "make it like Unit Maker"): a panel beside the v
 slot's parts and a Nothing card as big pictures, and every part of the kind in the game to try on; Surprise me. Built on the pins and the
 wardrobe, the tree and the Inspector untouched. Script command `unit_dress [kind]`.
 
+Horses in Dress up (2026-12-01, Unit Maker's Horse tab, the looks half): Soldier / Horse switch a mounted unit between its definition and
+its mount's; the mount's parts by kind (Horse, Horse armour, Saddles, Bridles & reins). Left for later, when asked for: the horse's type
+(`battle_entities`: speed, charge, health, weight) and a unit's own copy of its mount (a `mounts` row and `land_units.mount`), as stats are.
+
 ## What the build found
 
 - **A part's file** (a helmet's, a shield's: most definitions are parts, docs/re/units.md, "Assembly") worn alone floats in the air. `Pins::focus` names the file the paths are in, wherever it is referenced,

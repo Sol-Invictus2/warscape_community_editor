@@ -30,11 +30,17 @@ pub enum Kind {
     Quiver,
     Weapon,
     Shield,
+
+    /// A mount's: its body, its armour (barding), its saddle, its bridle, reins and harness.
+    Horse,
+    HorseArmour,
+    Saddle,
+    Bridle,
     Other,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 15] = [
+    pub const ALL: [Kind; 19] = [
         Kind::Helmet,
         Kind::NeckFace,
         Kind::Head,
@@ -49,8 +55,17 @@ impl Kind {
         Kind::Quiver,
         Kind::Weapon,
         Kind::Shield,
+        Kind::Horse,
+        Kind::HorseArmour,
+        Kind::Saddle,
+        Kind::Bridle,
         Kind::Other,
     ];
+
+    /// A mount's part.
+    pub fn is_mount(self) -> bool {
+        matches!(self, Kind::Horse | Kind::HorseArmour | Kind::Saddle | Kind::Bridle)
+    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -68,6 +83,10 @@ impl Kind {
             Kind::Quiver => "Quivers & cases",
             Kind::Weapon => "Weapons",
             Kind::Shield => "Shields",
+            Kind::Horse => "Horse",
+            Kind::HorseArmour => "Horse armour",
+            Kind::Saddle => "Saddles",
+            Kind::Bridle => "Bridles & reins",
             Kind::Other => "Other",
         }
     }
@@ -87,6 +106,11 @@ pub fn kind_of(path: &str) -> Kind {
     // A folder whose name has the word (`hair_beards`, `generic_simple_cloak_01`).
     let folder_has = |words: &[&str]| folders.iter().any(|f| words.iter().any(|w| f.contains(w)));
     let name = file.rsplit_once('.').map_or(file, |(n, _)| n);
+    // A mount's parts are under its folder (`_variantmodels/horse/armour/...`): their folders' words mean the horse's, not a man's.
+    if in_folder(&["horse", "horses", "camel", "camels", "elephant", "elephants", "mounts"]) {
+        return horse_kind(&folders, name);
+    }
+
     if in_folder(&["shields", "shield"]) || has(name, &["shield", "pavise", "buckler"]) {
         return Kind::Shield;
     }
@@ -146,6 +170,22 @@ pub fn kind_of(path: &str) -> Kind {
     }
 }
 
+/// The kind of a mount's part, by its folders and name.
+fn horse_kind(folders: &[&str], name: &str) -> Kind {
+    let says = |words: &[&str]| folders.iter().any(|f| words.iter().any(|w| f.contains(w))) || has(name, words);
+    if says(&["saddle"]) {
+        Kind::Saddle
+    } else if says(&["bridle", "rein", "harness", "halter", "bit_"]) {
+        Kind::Bridle
+    } else if says(&["armour", "armor", "barding", "caparison", "lamellar", "scale", "mail", "chanfron", "crinet"]) {
+        Kind::HorseArmour
+    } else if says(&["bodypart", "body", "horse_", "_horse", "camel", "elephant", "mane", "tail"]) {
+        Kind::Horse
+    } else {
+        Kind::Other
+    }
+}
+
 /// The kind the folders of a part say, nearest folder first. `strong`: only folders that hold one kind and nothing else (`bracers`, `boots`,
 /// `cloaks`), which outweigh the file's name; else also the ones that mostly do (`clothing`, `armour`, which hold aventails too).
 fn kind_of_folders(folders: &[&str], strong: bool) -> Option<Kind> {
@@ -202,6 +242,11 @@ pub fn kind_of_slot(slot: &Slot) -> Option<Kind> {
     }
 
     let by_files = counts.into_iter().max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0))).map(|(k, _)| k);
+    // A mount's slots borrow a man's names (1212AD keeps horse bodies in `top_crests`): its parts' files tell.
+    if by_files.is_some_and(Kind::is_mount) {
+        return by_files;
+    }
+
     match kind_of_slot_name(&slot.name) {
         Some(named) if named != Kind::Other => Some(named),
         named => by_files.or(named),
@@ -227,6 +272,10 @@ pub fn kind_of_slot_name(name: &str) -> Option<Kind> {
         "shield" | "shields" => Kind::Shield,
         "weapon_1" | "weapon_2" | "weapon_3" | "weapon_4" | "weapons" => Kind::Weapon,
         "props" | "accessories" | "misc" => Kind::Other,
+        "bodyparts" => Kind::Horse,
+        "barding" | "bardings" => Kind::HorseArmour,
+        "saddle" | "saddles" => Kind::Saddle,
+        "bridle" | "bridles" | "reins" | "harness" => Kind::Bridle,
         _ => return None,
     })
 }
@@ -351,6 +400,10 @@ mod tests {
                <SLOT name="Cloaks"/><SLOT name="base"><VARIANT_MESH/></SLOT><SLOT name="weapon_2"><VARIANT_MESH model="m/x/thing.rigid_model_v2"/></SLOT>
                <SLOT name="clothing"><VARIANT_MESH model="m/clothing/tunic_and_trousers.rigid_model_v2"/></SLOT><SLOT name="accessories"/></VARIANT_MESH>"#,
         );
+        let horse = parse(
+            r#"<VARIANT_MESH><SLOT name="top_crests"><VARIANT_MESH model="v/_variantmodels/horse/bodyparts/h.rigid_model_v2"/></SLOT></VARIANT_MESH>"#,
+        );
+        assert_eq!(kind_of_slot(&horse.root.slots[0]), Some(Kind::Horse), "a mount's slot by its parts, whatever its name");
         let kinds: Vec<Option<Kind>> = f.root.slots.iter().map(kind_of_slot).collect();
         assert_eq!(
             kinds,
@@ -398,6 +451,10 @@ mod tests {
             ("variantmeshes/_variantmodels/man/clothing/cha_frankish_tunics.variantmeshdefinition", Kind::Coat),
             ("variantmeshes/_variantmodels/man/armour/att_scale_1.rigid_model_v2", Kind::Body),
             ("variantmeshes/_variantmodels/man/bracers/att_leather_fur_dark.variantmeshdefinition", Kind::Arms),
+            ("variantmeshes/_variantmodels/horse/bodyparts/att_horse_east_dark.variantmeshdefinition", Kind::Horse),
+            ("variantmeshes/_variantmodels/horse/armour/att_lamellar_iron_full.variantmeshdefinition", Kind::HorseArmour),
+            ("variantmeshes/_variantmodels/horse/saddles/att_saddle_roman_01.rigid_model_v2", Kind::Saddle),
+            ("variantmeshes/_variantmodels/horse/bridles/att_bridle_01.rigid_model_v2", Kind::Bridle),
         ] {
             assert_eq!(kind_of(path), kind, "{path}");
         }

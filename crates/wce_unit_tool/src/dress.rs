@@ -40,6 +40,15 @@ pub(super) fn dress_slots(file: &VariantMeshFile) -> Vec<(NodePath, Kind)> {
 
     let mut out = vec![];
     walk(&file.root, &[], &mut out);
+    // A mount's definition (some slot holds a mount's part): its armour is the horse's, whatever the slot's name says.
+    if out.iter().any(|(_, k)| k.is_mount()) {
+        for (_, k) in &mut out {
+            if *k == Kind::Body {
+                *k = Kind::HorseArmour;
+            }
+        }
+    }
+
     out
 }
 
@@ -109,6 +118,32 @@ impl UnitTool {
             gui::end();
             return actions;
         };
+
+        // A mounted unit: its soldier or its mount, each its own definition, opened on the same unit (asked about first when the open one has
+        // unsaved changes, as any opening is).
+        let (own, mount) = self.unit_files();
+        if let Some(mount) = mount {
+            let open = document(e).map(|d| d.source().vfs_path.clone()).unwrap_or_default();
+            let on_mount = open == mount;
+            let soldier = format!("{} Soldier", icons::USER);
+            if gui::selectable_sized(&format!("{soldier}##dress_who"), !on_mount, 0, v2(gui::calc_text_size(&soldier).x + 20.0, 26.0))
+                && on_mount
+                && let Some(own) = own
+            {
+                actions.push(Action::OpenOn(own, self.unit.clone(), self.faction.clone()));
+            }
+
+            gui::same_line();
+            if gui::selectable_sized("Horse##dress_who", on_mount, 0, v2(gui::calc_text_size("Horse").x + 20.0, 26.0)) && !on_mount {
+                actions.push(Action::OpenOn(mount.clone(), self.unit.clone(), self.faction.clone()));
+            }
+
+            if gui::is_item_hovered() {
+                gui::set_tooltip(&format!("Dress the unit's mount: its body, armour, saddle and bridle ({}).", file_name(&mount)));
+            }
+
+            gui::separator();
+        }
 
         let slots = dress_slots(&tree);
         if slots.is_empty() {
@@ -218,8 +253,12 @@ impl UnitTool {
         gui::set_next_item_width(-1.0);
         gui::input_text("##dress_filter", Some("filter: words in any order"), filter, 128, 0);
         let words: Vec<String> = filter.split_whitespace().map(str::to_lowercase).collect();
-        let all: Vec<(&Part, usize)> =
-            if self.dress_only_slot { wardrobe.parts(&slot.name).iter().map(|p| (p, p.count)).collect() } else { wardrobe.of_kind(kind) };
+        let all: Vec<(&Part, usize)> = if self.dress_only_slot {
+            // Of the kind still: a mount's `armour` slot shares its name with the men's.
+            wardrobe.parts(&slot.name).iter().filter(|p| p.kind == kind).map(|p| (p, p.count)).collect()
+        } else {
+            wardrobe.of_kind(kind)
+        };
         let shown: Vec<(&Part, usize)> = all.iter().copied().filter(|(p, _)| wce_editor::pickers::matches(&p.file, &words)).collect();
         gui::text_disabled(&format!("{} of {}, most worn first. A click tries one on.", shown.len(), all.len()));
         let tried = self.pins.tries.get(&path).map(|a| wce_vfs::normalize(super::tried_file(a)));

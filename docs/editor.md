@@ -523,7 +523,9 @@ reads it, with a warning, and Save writes that repaired text.
   shows what the slot wears as big pictures (a click shows one; *Nothing* takes it off, both as the Inspector's pins) and every part of
   that kind in the game, whatever slot holds it (`Wardrobe::of_kind`; or only what slots of its name hold), to try on and keep as the
   Inspector's wardrobe does (`trial_bar`). *Surprise me*: a new seed, the slots' pins cleared. The Structure panel and the Inspector are
-  unchanged.
+  unchanged. A mounted unit's *Soldier* / *Horse* open its own definition or its mount's on the same unit; a mount's parts (under a
+  `horse`, `camel`, `elephant` or `mounts` folder) are Horse, Horse armour, Saddles, Bridles & reins, a mount's slots go by their parts
+  whatever their names (1212AD keeps bodies in `top_crests`), and in a mount's definition `armour` is the horse's.
 - **Problems**: files the packs don't have (models, decals and the textures of their arrays, references), masks and probabilities out of
   range, attach points nothing has, references that come back to the file. A click selects the node.
 - **The unit's looks (DB)** (Preview panel): the previewed unit's `unit_variants` row for its faction (the definition it wears, *Wear the
@@ -531,7 +533,7 @@ reads it, with a warning, and Save writes that repaired text.
   (`unit_variants_colours`), and Revert. Saved at once (not undoable) as the project's own table files,
   `loose/db/<table>_tables/!wce_unit_tool`; they sort before the game's, so they are read first.
 - While the tool is active the other tools' layers are hidden (`Tool::deactivated` shows them again).
-- Script commands: `unit_preview`, `unit_seed`, `unit_select`, `unit_pin`, `unit_try`, `unit_keep`, `unit_dress`, `unit_set`, `unit_edit`, `unit_play`, `unit_isolate`,
+- Script commands: `unit_preview`, `unit_seed`, `unit_select`, `unit_pin`, `unit_try`, `unit_keep`, `unit_dress` (also `soldier` / `horse`), `unit_set`, `unit_edit`, `unit_play`, `unit_isolate`,
   `unit_reorder`, `unit_click_part`, `unit_weather`, `unit_grid`, `unit_takes`, `unit_db`, `unit_export`, `unit_ready` (waits for the soldiers), `unit_summary`.
 
 ## Cinematic tool (`wce_cinematic_tool`)
