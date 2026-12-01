@@ -235,6 +235,33 @@ fn kind_of_folders(folders: &[&str], strong: bool) -> Option<Kind> {
     None
 }
 
+/// A model the game shows far away only (`british_horse_a_lod1`, a model in a `lods` folder): not a part to dress with.
+pub fn is_low_detail(path: &str) -> bool {
+    let p = normalize(path);
+    let (folder, file) = p.rsplit_once('/').unwrap_or(("", p.as_str()));
+    folder.split('/').any(|f| f == "lods" || f == "lod") || file.contains("_lod")
+}
+
+/// What a part is for, by its folder under `_variantmodels/`: `man`, `horse`, `elephant`, `camel`... (`None`: not under it).
+pub fn family(path: &str) -> Option<String> {
+    let p = normalize(path);
+    let mut folders = p.split('/');
+    folders.find(|f| *f == "_variantmodels")?;
+    folders.next().filter(|f| !f.contains('.')).map(str::to_owned)
+}
+
+/// A part's name to read: its file's, without the extension and the generic `att_` prefix, words for underscores
+/// (`att_lamellar_iron_full.variantmeshdefinition` is "Lamellar iron full").
+pub fn pretty(path: &str) -> String {
+    let p = normalize(path);
+    let file = p.rsplit_once('/').map_or(p.as_str(), |(_, f)| f);
+    let stem = file.split_once('.').map_or(file, |(s, _)| s);
+    let stem = stem.strip_prefix("att_").unwrap_or(stem);
+    let words = stem.replace('_', " ");
+    let mut chars = words.trim().chars();
+    chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
+}
+
 /// One part a slot name holds somewhere in the game.
 #[derive(Clone, Debug)]
 pub struct Part {
@@ -349,7 +376,7 @@ impl Wardrobe {
                     Alternative::Reference { element, definition } => (*element, Some(definition.trim()).filter(|d| !d.is_empty())),
                 };
 
-                if let Some(path) = path {
+                if let Some(path) = path.filter(|p| !is_low_detail(p)) {
                     let key = (name.clone(), normalize(path));
                     if let Some(&k) = self.index.get(&key) {
                         if let Some(part) = self.slots.get_mut(&name).and_then(|parts| parts.get_mut(k)) {
@@ -497,6 +524,19 @@ mod tests {
 
     fn parse(text: &str) -> VariantMeshFile {
         VariantMeshFile::parse(text.as_bytes().to_vec()).expect("parses")
+    }
+
+    #[test]
+    fn names_families_and_far_away_models() {
+        assert_eq!(
+            super::pretty("VariantMeshes/_VariantModels/horse/armour/att_lamellar_iron_full.VariantMeshDefinition"),
+            "Lamellar iron full"
+        );
+        assert_eq!(super::pretty("x/rom_greaves_1.rigid_model_v2"), "Rom greaves 1");
+        assert_eq!(super::family("variantmeshes/_variantmodels/horse/bodyparts/a.rigid_model_v2").as_deref(), Some("horse"));
+        assert_eq!(super::family("variantmeshes/variantmeshdefinitions/a.variantmeshdefinition"), None);
+        assert!(super::is_low_detail("v/_variantmodels/horse/bodyparts/british_horse_a_lod1.rigid_model_v2"));
+        assert!(!super::is_low_detail("v/_variantmodels/horse/bodyparts/default_horse_a.rigid_model_v2"));
     }
 
     #[test]

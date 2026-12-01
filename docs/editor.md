@@ -539,6 +539,11 @@ reads it, with a warning, and Save writes that repaired text.
   `wce_units.pack` in the game's data folder, in place of the editor's earlier one; *Uninstall from the game* removes it. The launch pack's
   rules: a marker file in the pack, so a pack of that name the editor did not write is never replaced or removed; nothing while the game
   runs; the launcher's `used_mods.txt` untouched (the user ticks the pack).
+- **Dress up, made easy** (2026-12-01): a line on how it works; *Whole* / *Head* / *Back* put the orbit camera on the figure (a rider
+  higher, from further); *Arrange panels* is View > Reset layout (Dress up beside the viewport, half the middle). Parts read by name
+  (`wardrobe::pretty`: `att_lamellar_iron_full` is "Lamellar iron full"; the file and how many looks wear it in the tooltip); models shown
+  far away only (`_lod`, a `lods` folder: `wardrobe::is_low_detail`) are no parts; a slot is offered parts of its own body
+  (`wardrobe::family`: the folder under `_variantmodels/`, `man`, `horse`, `elephant`...).
 - While the tool is active the other tools' layers are hidden (`Tool::deactivated` shows them again).
 - Script commands: `unit_preview`, `unit_seed`, `unit_select`, `unit_pin`, `unit_try`, `unit_keep`, `unit_dress` (also `soldier` / `horse` / `add <kind>`), `unit_install`, `unit_uninstall` (a stand-in data folder for tests), `unit_set`, `unit_edit`, `unit_play`, `unit_isolate`,
   `unit_reorder`, `unit_click_part`, `unit_weather`, `unit_grid`, `unit_takes`, `unit_db`, `unit_export`, `unit_ready` (waits for the soldiers), `unit_summary`.

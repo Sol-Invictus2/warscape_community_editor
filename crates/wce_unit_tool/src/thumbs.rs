@@ -388,7 +388,9 @@ impl UnitTool {
             dl.rect(pmin, pmax, theme::u32(theme::palette().highlight), 4.0, 2.0);
         }
 
-        dl.text(v2(at.x + 2.0, at.y + size), theme::u32(theme::text()), &fit(label, size - 4.0));
+        // A label's first line under the picture; all of it (the file, how often it's worn) in the tooltip.
+        let name = label.lines().next().unwrap_or_default();
+        dl.text(v2(at.x + 2.0, at.y + size), theme::u32(theme::text()), &fit(name, size - 4.0));
         if hovered {
             gui::set_tooltip(label);
         }

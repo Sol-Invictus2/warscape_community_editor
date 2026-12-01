@@ -15,7 +15,8 @@ use wce_render::unit_assembly::SlotPin;
 
 use super::{Action, UnitTool, document, file_name, thumbs};
 use crate::document::VmdDocument;
-use crate::wardrobe::{Kind, Part, kind_of_slot};
+use crate::wardrobe::{Kind, Part, family, kind_of_slot, pretty};
+use wce_foundation::math::Float3;
 
 /// The pictures' size, pixels: bigger than the Inspector's, as the panel is for looking.
 const BIG: f32 = 128.0;
@@ -50,6 +51,12 @@ pub(super) fn dress_slots(file: &VariantMeshFile) -> Vec<(NodePath, Kind)> {
     }
 
     out
+}
+
+/// The families of a slot's parts (`man`, `horse`...), from a node of the tree.
+fn slot_family(node: Node<'_>) -> Option<String> {
+    let Node::Slot(slot) = node else { return None };
+    slot.alternatives.iter().find_map(|a| family(super::tried_file(a)))
 }
 
 /// A part's picture: its model's, or its definition's.
@@ -151,6 +158,40 @@ impl UnitTool {
             gui::end();
             return actions;
         };
+
+        // How it works, and the camera: the whole figure, the head, the back (a rider's, high on the mount).
+        gui::text_disabled("Pick a body part, then click a picture to try it on. Keep it, or Put back.");
+        let mounted = self.models.first().is_some_and(|m| m.mount.is_some());
+        let units = e.scene.game_units.max(1e-3);
+        for (n, (label, yaw, dist, height)) in [
+            ("Whole", std::f32::consts::PI + 0.6, if mounted { 6.5 } else { 4.5 }, if mounted { 1.5 } else { 1.0 }),
+            ("Head", std::f32::consts::PI + 0.3, 1.3, if mounted { 2.4 } else { 1.65 }),
+            ("Back", 0.6, if mounted { 6.5 } else { 4.5 }, if mounted { 1.5 } else { 1.0 }),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if n > 0 {
+                gui::same_line();
+            }
+
+            if gui::small_button(&format!("{label}##dress_view")) {
+                e.viewport.controller().set_orbit(yaw, 0.15, dist / units, Float3::new(0.0, height / units, 0.0));
+            }
+        }
+
+        if gui::is_item_hovered() {
+            gui::set_tooltip("The camera on the soldier. Right-drag turns it, the wheel zooms.");
+        }
+
+        gui::same_line();
+        if gui::small_button(&format!("{} Arrange panels##dress_layout", icons::LAYOUT_PANEL_TOP)) {
+            e.reset_layout();
+        }
+
+        if gui::is_item_hovered() {
+            gui::set_tooltip("Put the panels back as the Unit tool has them: Dress up beside the 3D view (View > Reset layout).");
+        }
 
         // A mounted unit: its soldier or its mount, each its own definition, opened on the same unit (asked about first when the open one has
         // unsaved changes, as any opening is).
@@ -269,7 +310,7 @@ impl UnitTool {
         };
 
         // What the slot wears now: a click shows one, again lets the seed pick; Nothing takes it off.
-        gui::separator_text(&format!("Wearing ({})", slot.name));
+        gui::separator_text(&format!("Now wearing ({})", slot.name));
         let pin = self.pins.slots.get(&path).copied();
         let mut flow = Flow::new();
         flow.place(BIG);
@@ -286,8 +327,21 @@ impl UnitTool {
             at.push(k);
             flow.place(BIG);
             let label = match a {
-                Alternative::Mesh(m) => m.model.as_deref().map_or("(group)", file_name).to_owned(),
-                Alternative::Reference { definition, .. } => file_name(definition).to_owned(),
+                Alternative::Mesh(m) => m.model.as_deref().map_or_else(
+                    || "(group)".to_owned(),
+                    |f| {
+                        format!(
+                            "{}
+{f}",
+                            pretty(f)
+                        )
+                    },
+                ),
+                Alternative::Reference { definition, .. } => format!(
+                    "{}
+{definition}",
+                    pretty(definition)
+                ),
             };
             let shown = pin == Some(SlotPin::Alternative(k));
             if self.cell_sized(e, &thumbs::Thing::Alternative(at), &label, shown, &format!("dress_alt{k}"), BIG).0 {
@@ -302,7 +356,7 @@ impl UnitTool {
         self.trial_bar(e, &path, slot.element);
 
         // Every part of the kind in the game, or only what slots of this name hold.
-        gui::separator_text(&format!("Every {} in the game", kind.label().to_lowercase()));
+        gui::separator_text(&format!("Try on: {} from the whole game", kind.label().to_lowercase()));
         let Some(wardrobe) = self.wardrobe.clone() else {
             gui::text_disabled("Reading the game's definitions...");
             gui::end();
@@ -325,12 +379,34 @@ impl UnitTool {
         } else {
             wardrobe.of_kind(kind)
         };
-        let shown: Vec<(&Part, usize)> = all.iter().copied().filter(|(p, _)| wce_editor::pickers::matches(&p.file, &words)).collect();
-        gui::text_disabled(&format!("{} of {}, most worn first. A click tries one on.", shown.len(), all.len()));
+        // Parts for the same body: a horse's for a horse, a man's for a man (an elephant's tower is no horse's), as the slot's own parts
+        // are, else as the open definition's other parts.
+        let families: Vec<String> = {
+            let own: Vec<String> = slot.alternatives.iter().filter_map(|a| family(super::tried_file(a))).collect();
+            if own.is_empty() { slots.iter().filter_map(|(p, _)| tree.node(p)).filter_map(slot_family).collect() } else { own }
+        };
+        let all: Vec<(&Part, usize)> =
+            all.into_iter().filter(|(p, _)| families.is_empty() || family(&p.file).is_none_or(|f| families.contains(&f))).collect();
+        let shown: Vec<(&Part, usize)> =
+            all.iter().copied().filter(|(p, _)| wce_editor::pickers::matches(&format!("{} {}", p.file, pretty(&p.file)), &words)).collect();
+        gui::text_disabled(&format!("{} of {}, most worn first.", shown.len(), all.len()));
         let tried = self.pins.tries.get(&path).map(|a| wce_vfs::normalize(super::tried_file(a)));
         let cells: Vec<(thumbs::Thing, String, bool)> = shown
             .iter()
-            .map(|(p, n)| (part_thing(p), format!("{} ({n})", file_name(&p.file)), tried.as_deref() == Some(p.file.as_str())))
+            .map(|(p, n)| {
+                let worn = if *n == 1 { "worn in 1 look".to_owned() } else { format!("worn in {n} looks") };
+                (
+                    part_thing(p),
+                    format!(
+                        "{}
+{worn}
+{}",
+                        pretty(&p.file),
+                        p.file
+                    ),
+                    tried.as_deref() == Some(p.file.as_str()),
+                )
+            })
             .collect();
         if let Some(i) = self.grid_sized(e, &cells, "dress", BIG) {
             if tried.as_deref() == Some(shown[i].0.file.as_str()) {

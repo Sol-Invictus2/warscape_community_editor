@@ -2484,11 +2484,11 @@ impl Tool for UnitTool {
     fn default_layout(&self, dockspace: gui::ImGuiID) {
         let (left, center) = gui::dock_builder_split(dockspace, gui::DIR_LEFT, 0.24);
         let (left_bottom, left_top) = gui::dock_builder_split(left, gui::DIR_DOWN, 0.45);
-        let (right, center) = gui::dock_builder_split(center, gui::DIR_RIGHT, 0.3);
+        let (right, center) = gui::dock_builder_split(center, gui::DIR_RIGHT, 0.24);
         let (right_bottom, right_top) = gui::dock_builder_split(right, gui::DIR_DOWN, 0.4);
         let (bottom, center) = gui::dock_builder_split(center, gui::DIR_DOWN, 0.22);
         // Dress up: a column of its own beside the viewport, as wide as the pictures want.
-        let (dress, center) = gui::dock_builder_split(center, gui::DIR_RIGHT, 0.45);
+        let (dress, center) = gui::dock_builder_split(center, gui::DIR_RIGHT, 0.5);
         gui::dock_builder_dock_window("Viewport", center);
         gui::dock_builder_dock_window("Dress up", dress);
         gui::dock_builder_dock_window("Structure", left_top);
