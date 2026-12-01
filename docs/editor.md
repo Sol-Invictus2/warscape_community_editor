@@ -535,8 +535,12 @@ reads it, with a warning, and Save writes that repaired text.
   open file*, *Its own copy...* of its definition under a new name, its height scale and variation), its own colours
   (`unit_variants_colours`), and Revert. Saved at once (not undoable) as the project's own table files,
   `loose/db/<table>_tables/!wce_unit_tool`; they sort before the game's, so they are read first.
+- **Install in the game** (File > Export, `install.rs`, Unit Maker's "Install in Attila"): what *To mod pack* takes, written as
+  `wce_units.pack` in the game's data folder, in place of the editor's earlier one; *Uninstall from the game* removes it. The launch pack's
+  rules: a marker file in the pack, so a pack of that name the editor did not write is never replaced or removed; nothing while the game
+  runs; the launcher's `used_mods.txt` untouched (the user ticks the pack).
 - While the tool is active the other tools' layers are hidden (`Tool::deactivated` shows them again).
-- Script commands: `unit_preview`, `unit_seed`, `unit_select`, `unit_pin`, `unit_try`, `unit_keep`, `unit_dress` (also `soldier` / `horse` / `add <kind>`), `unit_set`, `unit_edit`, `unit_play`, `unit_isolate`,
+- Script commands: `unit_preview`, `unit_seed`, `unit_select`, `unit_pin`, `unit_try`, `unit_keep`, `unit_dress` (also `soldier` / `horse` / `add <kind>`), `unit_install`, `unit_uninstall` (a stand-in data folder for tests), `unit_set`, `unit_edit`, `unit_play`, `unit_isolate`,
   `unit_reorder`, `unit_click_part`, `unit_weather`, `unit_grid`, `unit_takes`, `unit_db`, `unit_export`, `unit_ready` (waits for the soldiers), `unit_summary`.
 
 ## Cinematic tool (`wce_cinematic_tool`)

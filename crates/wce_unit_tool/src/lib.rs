@@ -2,6 +2,7 @@
 
 pub mod db;
 mod document;
+mod install;
 mod problems;
 pub mod slot_kinds;
 mod tool;

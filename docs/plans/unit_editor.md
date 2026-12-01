@@ -136,6 +136,9 @@ its mount's; the mount's parts by kind (Horse, Horse armour, Saddles, Bridles & 
 Dress up, more of Unit Maker (2026-12-01): *Add* for a body part with no slot (named and hung as the game's slots of the kind most are);
 a unit picked in Units brings Dress up to the front.
 
+Install in the game (2026-12-01, Unit Maker's "Install in Attila"): File > Export > Install in the game / Uninstall from the game, the
+export as `wce_units.pack` in the data folder, under the launch pack's rules (marker, not while the game runs, the mod list untouched).
+
 ## What the build found
 
 - **A part's file** (a helmet's, a shield's: most definitions are parts, docs/re/units.md, "Assembly") worn alone floats in the air. `Pins::focus` names the file the paths are in, wherever it is referenced,

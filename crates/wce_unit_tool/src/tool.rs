@@ -2697,6 +2697,31 @@ impl Tool for UnitTool {
             );
         }
 
+        gui::separator();
+        let installed = game_data(e).is_some_and(|d| d.join(crate::install::PACK).is_file());
+        if gui::menu_item("Install in the game", None, false, true) {
+            report(e, install_in_game(e, None));
+        }
+
+        if gui::is_item_hovered() {
+            gui::set_tooltip(&format!(
+                "The same files as {} in the game's data folder{}, to tick in the game launcher's mod list. Not while the game runs; a pack of that name the editor did not write is left alone.",
+                crate::install::PACK,
+                if installed { " (in place of the one installed)" } else { "" }
+            ));
+        }
+
+        if gui::menu_item("Uninstall from the game", None, false, installed) {
+            report(e, uninstall_from_game(e, None));
+        }
+
+        if gui::is_item_hovered() {
+            gui::set_tooltip(&format!(
+                "Removes the editor's {} from the game's data folder (the project keeps its files).",
+                crate::install::PACK
+            ));
+        }
+
         true
     }
 
@@ -2732,6 +2757,32 @@ fn export_pack(e: &Editor, path: &std::path::Path) -> Result<usize, String> {
 
     wce_vfs::mod_pack::write_files(e.game(), path, &[], &files).map_err(|error| format!("{}: {error}", path.display()))?;
     Ok(files.len())
+}
+
+/// The game's data folder, from the settings' game folder.
+fn game_data(e: &Editor) -> Option<std::path::PathBuf> {
+    e.settings_ref().game_dir().map(|d| d.join(e.game().data_dir))
+}
+
+/// Export > Install in the game, into `data` (none: the game's data folder; a script's stand-in folder skips the game-running check).
+fn install_in_game(e: &Editor, data: Option<&std::path::Path>) -> Result<String, String> {
+    let check = data.is_none();
+    let data = data.map(std::path::Path::to_path_buf).or_else(|| game_data(e)).ok_or("no game folder in the settings")?;
+    crate::install::install(e.game(), &data, project_files(&e.loose_dir()), check)
+}
+
+/// Export > Uninstall from the game, from `data` as [`install_in_game`].
+fn uninstall_from_game(e: &Editor, data: Option<&std::path::Path>) -> Result<String, String> {
+    let check = data.is_none();
+    let data = data.map(std::path::Path::to_path_buf).or_else(|| game_data(e)).ok_or("no game folder in the settings")?;
+    crate::install::uninstall(e.game(), &data, check)
+}
+
+fn report(e: &mut Editor, result: Result<String, String>) {
+    match result {
+        Ok(m) => e.status(&m, false),
+        Err(m) => e.status(&m, true),
+    }
 }
 
 /// What File > Export > To mod pack takes from the project's loose folder: its definitions (`variantmeshes/**.variantmeshdefinition`)
@@ -2984,6 +3035,26 @@ fn register(c: &mut CommandRegistry<Editor>) {
                     .collect();
                 ok(lines.join("; "))
             })
+        },
+    );
+
+    c.add(
+        "unit_install",
+        "unit_install [data folder]",
+        "install the project's unit files in the game (or a stand-in data folder)",
+        |e, a| {
+            let dir = a.first().map(std::path::PathBuf::from);
+            install_in_game(e, dir.as_deref()).map_or_else(fail, ok)
+        },
+    );
+
+    c.add(
+        "unit_uninstall",
+        "unit_uninstall [data folder]",
+        "remove the editor's installed pack from the game (or a stand-in data folder)",
+        |e, a| {
+            let dir = a.first().map(std::path::PathBuf::from);
+            uninstall_from_game(e, dir.as_deref()).map_or_else(fail, ok)
         },
     );
 
