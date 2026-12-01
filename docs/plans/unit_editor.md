@@ -125,6 +125,10 @@ the file; in the slot Inspector; by kind only, no eras since those are one mod's
 name hold in the game, by kind and words, most worn first; a click tries one on (`Pins::tries`), *Keep* / *Keep it alone* write it
 (`Structural::Wear`), *Put back* ends the trial. Script commands `unit_try`, `unit_keep`.
 
+Dress up (2026-12-01, the user: "make it like Unit Maker"): a panel beside the viewport with the definition's slots by body part, the
+slot's parts and a Nothing card as big pictures, and every part of the kind in the game to try on; Surprise me. Built on the pins and the
+wardrobe, the tree and the Inspector untouched. Script command `unit_dress [kind]`.
+
 ## What the build found
 
 - **A part's file** (a helmet's, a shield's: most definitions are parts, docs/re/units.md, "Assembly") worn alone floats in the air. `Pins::focus` names the file the paths are in, wherever it is referenced,

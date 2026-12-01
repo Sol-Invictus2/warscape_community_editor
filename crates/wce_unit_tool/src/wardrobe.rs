@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 
-use wce_formats::variant_mesh::{Alternative, VariantMesh, VariantMeshFile};
+use wce_formats::variant_mesh::{Alternative, Slot, VariantMesh, VariantMeshFile};
 use wce_vfs::normalize;
 
 /// What a part is, by its file's name and folder.
@@ -84,6 +84,8 @@ pub fn kind_of(path: &str) -> Kind {
     let (folder, file) = p.rsplit_once('/').unwrap_or(("", p.as_str()));
     let folders: Vec<&str> = folder.split('/').collect();
     let in_folder = |words: &[&str]| folders.iter().any(|f| words.contains(f));
+    // A folder whose name has the word (`hair_beards`, `generic_simple_cloak_01`).
+    let folder_has = |words: &[&str]| folders.iter().any(|f| words.iter().any(|w| f.contains(w)));
     let name = file.rsplit_once('.').map_or(file, |(n, _)| n);
     if in_folder(&["shields", "shield"]) || has(name, &["shield", "pavise", "buckler"]) {
         return Kind::Shield;
@@ -102,8 +104,15 @@ pub fn kind_of(path: &str) -> Kind {
         return Kind::Weapon;
     }
 
-    if in_folder(&["skin", "heads", "head", "hair", "beards"]) || has(name, &["beard", "hair", "moustache", "_head", "head_", "face_"]) {
+    if in_folder(&["skin", "heads", "head"])
+        || folder_has(&["hair", "beard"])
+        || has(name, &["beard", "hair", "moustache", "_head", "head_", "face_"])
+    {
         return Kind::Head;
+    }
+
+    if let Some(kind) = kind_of_folders(&folders, true) {
+        return kind;
     }
 
     if has(name, &["belt", "sash", "buckle", "girdle"]) {
@@ -132,8 +141,33 @@ pub fn kind_of(path: &str) -> Kind {
     } else if has(name, &["tunic", "kaftan", "caftan", "robe", "coat", "cloth", "shirt", "gambeson", "padded", "dress", "jacket", "deel"]) {
         Kind::Coat
     } else {
-        Kind::Other
+        // The file's name doesn't tell: its folders may (`clothing/cha_frankish_tunics`).
+        kind_of_folders(&folders, false).unwrap_or(Kind::Other)
     }
+}
+
+/// The kind the folders of a part say, nearest folder first. `strong`: only folders that hold one kind and nothing else (`bracers`, `boots`,
+/// `cloaks`), which outweigh the file's name; else also the ones that mostly do (`clothing`, `armour`, which hold aventails too).
+fn kind_of_folders(folders: &[&str], strong: bool) -> Option<Kind> {
+    for f in folders.iter().rev() {
+        let kind = match *f {
+            "trousers" | "greaves" => Kind::Legs,
+            "boots" | "shoes" | "feet" => Kind::Boots,
+            "cloak" | "cloaks" | "capes" => Kind::Cloak,
+            "shoulders" => Kind::Shoulders,
+            "bracers" | "gloves" | "vambraces" => Kind::Arms,
+            "belts" => Kind::Belt,
+            "quivers" => Kind::Quiver,
+            "clothing" | "clothes" | "tunics" | "tunic" | "robes" if !strong => Kind::Coat,
+            "armour" | "armor" | "torso" | "body_armour" if !strong => Kind::Body,
+            "legs" if !strong => Kind::Legs,
+            "arms" | "hands" if !strong => Kind::Arms,
+            _ => continue,
+        };
+        return Some(kind);
+    }
+
+    None
 }
 
 /// One part a slot name holds somewhere in the game.
@@ -153,11 +187,66 @@ pub struct Part {
     pub kind: Kind,
 }
 
+/// The kind a slot holds: its name's when the name says one ([`kind_of_slot_name`]: `clothing` holds clothes, even an outfit whose
+/// file says trousers), else its alternatives' files' (the most of them); `None` for a slot nothing tells of (`base`, a group's slot).
+pub fn kind_of_slot(slot: &Slot) -> Option<Kind> {
+    let mut counts: HashMap<Kind, usize> = HashMap::new();
+    for a in &slot.alternatives {
+        let file = match a {
+            Alternative::Mesh(m) => m.model.as_deref().map(str::trim).filter(|m| !m.is_empty()),
+            Alternative::Reference { definition, .. } => Some(definition.trim()).filter(|d| !d.is_empty()),
+        };
+        if let Some(file) = file {
+            *counts.entry(kind_of(file)).or_default() += 1;
+        }
+    }
+
+    let by_files = counts.into_iter().max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0))).map(|(k, _)| k);
+    match kind_of_slot_name(&slot.name) {
+        Some(named) if named != Kind::Other => Some(named),
+        named => by_files.or(named),
+    }
+}
+
+/// The kind slots named so usually hold, for a slot with nothing in it yet (the names the game's definitions use most; any case).
+pub fn kind_of_slot_name(name: &str) -> Option<Kind> {
+    let n = name.to_lowercase();
+    Some(match n.as_str() {
+        "helmets" | "helmet" | "helmet_bowl" | "top_crests" | "side_crests" | "crests" | "hats" => Kind::Helmet,
+        "neck" | "visors" | "coifs" | "headwraps" | "cheeks" | "cheekplates" | "face" | "throat" | "aventails" | "masks" => Kind::NeckFace,
+        "skin" | "hair" | "beards" | "heads" | "head" | "faces" => Kind::Head,
+        "torso" | "armour" | "full_armour" | "chest" | "body_armour" => Kind::Body,
+        "underarmour" | "tunics" | "tunic" | "clothing" | "clothes" | "robes" => Kind::Coat,
+        "shoulders" | "upper_arms" => Kind::Shoulders,
+        "lower_arms" | "vambraces" | "bracers" | "elbow" | "hands" | "arms" | "gloves" => Kind::Arms,
+        "abdomen" | "waist" | "belt" | "belts" => Kind::Belt,
+        "trousers" | "skirt" | "thighs" | "knees" | "shins" | "greaves" | "legs" => Kind::Legs,
+        "foot" | "feet" | "shoes" | "boots" => Kind::Boots,
+        "cloaks" | "cloak" | "capes" => Kind::Cloak,
+        "quivers" | "quiver" => Kind::Quiver,
+        "shield" | "shields" => Kind::Shield,
+        "weapon_1" | "weapon_2" | "weapon_3" | "weapon_4" | "weapons" => Kind::Weapon,
+        "props" | "accessories" | "misc" => Kind::Other,
+        _ => return None,
+    })
+}
+
+/// A part of a kind, over every slot name: where it is in [`Wardrobe`] and how many slots hold it in all.
+#[derive(Clone, Debug)]
+struct KindEntry {
+    slot: String,
+    index: usize,
+    count: usize,
+}
+
 /// Every slot name's parts, most worn first once [`Wardrobe::finish`]ed.
 #[derive(Clone, Debug, Default)]
 pub struct Wardrobe {
     slots: HashMap<String, Vec<Part>>,
     index: HashMap<(String, String), usize>,
+
+    /// Per kind, every part of it whatever slot holds it, once each (as the slot name that holds it most has it), most worn first.
+    kinds: HashMap<Kind, Vec<KindEntry>>,
 }
 
 impl Wardrobe {
@@ -196,18 +285,56 @@ impl Wardrobe {
         }
     }
 
-    /// Sorts every slot name's parts, most worn first, then by name. The index goes: nothing more is added.
+    /// Sorts every slot name's parts, most worn first, then by name, and lists them by kind. The index goes: nothing more is added.
     pub fn finish(&mut self) {
         for parts in self.slots.values_mut() {
             parts.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.file.cmp(&b.file)));
         }
 
         self.index = HashMap::new();
+
+        // By kind: a file once, as the slot name holding it most has it, with every slot name's count.
+        let mut files: HashMap<String, KindEntry> = HashMap::new();
+        let mut names: Vec<&String> = self.slots.keys().collect();
+        names.sort();
+        for name in names {
+            for (k, p) in self.slots[name].iter().enumerate() {
+                let entry = files.entry(p.file.clone()).or_insert(KindEntry { slot: name.clone(), index: k, count: 0 });
+                if p.count > self.slots[&entry.slot][entry.index].count {
+                    (entry.slot, entry.index) = (name.clone(), k);
+                }
+
+                entry.count += p.count;
+            }
+        }
+
+        let mut kinds: HashMap<Kind, Vec<KindEntry>> = HashMap::new();
+        for entry in files.into_values() {
+            kinds.entry(self.slots[&entry.slot][entry.index].kind).or_default().push(entry);
+        }
+
+        for list in kinds.values_mut() {
+            list.sort_by(|a, b| {
+                b.count.cmp(&a.count).then_with(|| self.slots[&a.slot][a.index].file.cmp(&self.slots[&b.slot][b.index].file))
+            });
+        }
+
+        self.kinds = kinds;
     }
 
     /// The parts slots named so hold (any case), most worn first.
     pub fn parts(&self, slot: &str) -> &[Part] {
         self.slots.get(&slot.to_lowercase()).map_or(&[], Vec::as_slice)
+    }
+
+    /// Every part of a kind, whatever slot holds it, most worn first, with how many slots hold it in all.
+    pub fn of_kind(&self, kind: Kind) -> Vec<(&Part, usize)> {
+        self.kinds.get(&kind).map_or_else(Vec::new, |list| list.iter().map(|e| (&self.slots[&e.slot][e.index], e.count)).collect())
+    }
+
+    /// A part by its file (normalized), from any slot name: the one the most slots hold it in.
+    pub fn by_file(&self, file: &str) -> Option<&Part> {
+        self.slots.values().flatten().filter(|p| p.file == file).max_by_key(|p| p.count)
     }
 }
 
@@ -215,7 +342,38 @@ impl Wardrobe {
 mod tests {
     use wce_formats::variant_mesh::{Alternative, VariantMeshFile};
 
-    use super::{Kind, Wardrobe, kind_of};
+    use super::{Kind, Wardrobe, kind_of, kind_of_slot};
+
+    #[test]
+    fn a_slot_is_the_kind_of_what_it_holds_or_of_its_name() {
+        let f = parse(
+            r#"<VARIANT_MESH><SLOT name="props"><VARIANT_MESH model="m/helmets/a.rigid_model_v2"/><VARIANT_MESH_REFERENCE definition="m/helmets/b.variantmeshdefinition"/><VARIANT_MESH model="m/props/x.rigid_model_v2"/></SLOT>
+               <SLOT name="Cloaks"/><SLOT name="base"><VARIANT_MESH/></SLOT><SLOT name="weapon_2"><VARIANT_MESH model="m/x/thing.rigid_model_v2"/></SLOT>
+               <SLOT name="clothing"><VARIANT_MESH model="m/clothing/tunic_and_trousers.rigid_model_v2"/></SLOT><SLOT name="accessories"/></VARIANT_MESH>"#,
+        );
+        let kinds: Vec<Option<Kind>> = f.root.slots.iter().map(kind_of_slot).collect();
+        assert_eq!(
+            kinds,
+            [Some(Kind::Helmet), Some(Kind::Cloak), None, Some(Kind::Weapon), Some(Kind::Coat), Some(Kind::Other)],
+            "a name that says it first, else the files"
+        );
+    }
+
+    #[test]
+    fn parts_by_kind_whatever_slot_holds_them() {
+        let mut w = Wardrobe::default();
+        w.add(&parse(
+            r#"<VARIANT_MESH><SLOT name="helmets"><VARIANT_MESH model="m/helmets/a.rigid_model_v2"/><VARIANT_MESH model="m/helmets/b.rigid_model_v2"/></SLOT>
+               <SLOT name="top_crests"><VARIANT_MESH model="m/helmets/b.rigid_model_v2"/><VARIANT_MESH model="m/helmets/b.rigid_model_v2"/></SLOT>
+               <SLOT name="cloak"><VARIANT_MESH model="m/cloaks/c.rigid_model_v2"/></SLOT></VARIANT_MESH>"#,
+        ));
+        w.finish();
+        let helmets: Vec<(&str, usize)> = w.of_kind(Kind::Helmet).iter().map(|(p, n)| (p.file.as_str(), *n)).collect();
+        assert_eq!(helmets, [("m/helmets/b.rigid_model_v2", 3), ("m/helmets/a.rigid_model_v2", 1)], "once each, every slot's count");
+        assert_eq!(w.by_file("m/helmets/b.rigid_model_v2").map(|p| p.count), Some(2), "as the slot holding it most has it");
+        assert_eq!(w.of_kind(Kind::Cloak).len(), 1);
+        assert!(w.of_kind(Kind::Boots).is_empty());
+    }
 
     fn parse(text: &str) -> VariantMeshFile {
         VariantMeshFile::parse(text.as_bytes().to_vec()).expect("parses")
@@ -236,6 +394,10 @@ mod tests {
             ("variantmeshes/_variantmodels/man/cloaks/rom_cape_1.rigid_model_v2", Kind::Cloak),
             ("variantmeshes/_variantmodels/man/armour/fur_cap.rigid_model_v2", Kind::Helmet),
             ("variantmeshes/_variantmodels/man/accessories/thing.rigid_model_v2", Kind::Other),
+            ("variantmeshes/_variantmodels/man/hair_beards/att_barb_light_short_helmet_long.variantmeshdefinition", Kind::Head),
+            ("variantmeshes/_variantmodels/man/clothing/cha_frankish_tunics.variantmeshdefinition", Kind::Coat),
+            ("variantmeshes/_variantmodels/man/armour/att_scale_1.rigid_model_v2", Kind::Body),
+            ("variantmeshes/_variantmodels/man/bracers/att_leather_fur_dark.variantmeshdefinition", Kind::Arms),
         ] {
             assert_eq!(kind_of(path), kind, "{path}");
         }

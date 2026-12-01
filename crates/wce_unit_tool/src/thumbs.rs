@@ -360,14 +360,15 @@ impl UnitTool {
     }
 
     /// A cell: the picture (or the kind's icon while there is none) and the name under it. Returns (clicked, hovered).
-    pub(super) fn cell(&mut self, e: &mut Editor, thing: &Thing, label: &str, selected: bool, uid: &str) -> (bool, bool) {
+    /// `size` pixels across (the panels' grids are [`CELL`]).
+    pub(super) fn cell_sized(&mut self, e: &mut Editor, thing: &Thing, label: &str, selected: bool, uid: &str, size: f32) -> (bool, bool) {
         let line = gui::text_line_height_with_spacing();
         let at = gui::cursor_screen_pos();
-        let clicked = gui::selectable_sized(&format!("##cell{uid}"), selected, 0, v2(CELL, CELL + line));
+        let clicked = gui::selectable_sized(&format!("##cell{uid}"), selected, 0, v2(size, size + line));
         let hovered = gui::is_item_hovered();
         let img = self.picture(e, thing, hovered);
         let dl = gui::window_draw_list();
-        let (pmin, pmax) = (v2(at.x + 2.0, at.y + 2.0), v2(at.x + CELL - 2.0, at.y + CELL - 2.0));
+        let (pmin, pmax) = (v2(at.x + 2.0, at.y + 2.0), v2(at.x + size - 2.0, at.y + size - 2.0));
         match img {
             Some(img) => dl.image(img.id, pmin, pmax, v2(0.0, 0.0), v2(1.0, 1.0), 0xFFFF_FFFF),
             None => {
@@ -378,8 +379,8 @@ impl UnitTool {
                     Thing::Texture(_) => icons::IMAGE,
                     Thing::Alternative(_) => icons::LAYERS,
                 };
-                let size = gui::calc_text_size(icon);
-                dl.text(v2(at.x + (CELL - size.x) * 0.5, at.y + (CELL - size.y) * 0.5), theme::u32(theme::dim()), icon);
+                let text = gui::calc_text_size(icon);
+                dl.text(v2(at.x + (size - text.x) * 0.5, at.y + (size - text.y) * 0.5), theme::u32(theme::dim()), icon);
             }
         }
 
@@ -387,7 +388,7 @@ impl UnitTool {
             dl.rect(pmin, pmax, theme::u32(theme::palette().highlight), 4.0, 2.0);
         }
 
-        dl.text(v2(at.x + 2.0, at.y + CELL), theme::u32(theme::text()), &fit(label, CELL - 4.0));
+        dl.text(v2(at.x + 2.0, at.y + size), theme::u32(theme::text()), &fit(label, size - 4.0));
         if hovered {
             gui::set_tooltip(label);
         }
@@ -397,8 +398,13 @@ impl UnitTool {
 
     /// A grid of cells, drawn through a clipper by lines: the index clicked.
     pub(super) fn grid(&mut self, e: &mut Editor, items: &[(Thing, String, bool)], uid: &str) -> Option<usize> {
+        self.grid_sized(e, items, uid, CELL)
+    }
+
+    /// [`Self::grid`] of cells `size` pixels across.
+    pub(super) fn grid_sized(&mut self, e: &mut Editor, items: &[(Thing, String, bool)], uid: &str, size: f32) -> Option<usize> {
         let spacing = gui::item_spacing().x;
-        let across = (((gui::content_region_avail().x + spacing) / (CELL + spacing)) as usize).max(1);
+        let across = (((gui::content_region_avail().x + spacing) / (size + spacing)) as usize).max(1);
         let lines = items.len().div_ceil(across);
         let mut picked = None;
         gui::clipped(lines, |l| {
@@ -408,7 +414,7 @@ impl UnitTool {
                 }
 
                 let (thing, label, selected) = &items[i];
-                if self.cell(e, thing, label, *selected, &format!("{uid}{i}")).0 {
+                if self.cell_sized(e, thing, label, *selected, &format!("{uid}{i}"), size).0 {
                     picked = Some(i);
                 }
             }

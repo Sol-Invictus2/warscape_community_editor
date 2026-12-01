@@ -1,0 +1,241 @@
+//! The Dress up panel: the open definition by body part, as Unit Maker's dress-up wardrobe has it. A row of the kinds the definition's
+//! slots hold (by their parts' files, else their names: [`kind_of_slot`]); a kind shows what its slot wears now (a click shows one,
+//! Nothing takes it off in the preview) and every part of that kind in the game, whatever slot holds it (or only what slots of this name
+//! hold), as big pictures: a click tries one on, Keep writes it (the slot Inspector's [`UnitTool::trial_bar`]). Surprise me draws another
+//! soldier.
+//!
+//! It builds on the slot pins and the wardrobe: the Structure panel and the Inspector stay as they are, and picking a kind selects its slot
+//! there.
+
+use wce_editor::editor::Editor;
+use wce_editor::gui::{self, v2};
+use wce_editor::{icons, theme};
+use wce_formats::variant_mesh::{Alternative, Node, NodePath, VariantMesh, VariantMeshFile};
+use wce_render::unit_assembly::SlotPin;
+
+use super::{Action, UnitTool, document, file_name, thumbs};
+use crate::document::VmdDocument;
+use crate::wardrobe::{Kind, Part, kind_of_slot};
+
+/// The pictures' size, pixels: bigger than the Inspector's, as the panel is for looking.
+const BIG: f32 = 128.0;
+
+/// The slots of the open file that hold a kind of part, at any depth, in the file's order, with their kinds.
+pub(super) fn dress_slots(file: &VariantMeshFile) -> Vec<(NodePath, Kind)> {
+    fn walk(mesh: &VariantMesh, at: &[usize], out: &mut Vec<(NodePath, Kind)>) {
+        for (i, slot) in mesh.slots.iter().enumerate() {
+            let path: NodePath = at.iter().copied().chain([i]).collect();
+            if let Some(kind) = kind_of_slot(slot) {
+                out.push((path.clone(), kind));
+            }
+
+            for (j, a) in slot.alternatives.iter().enumerate() {
+                if let Alternative::Mesh(m) = a {
+                    let inner: NodePath = path.iter().copied().chain([j]).collect();
+                    walk(m, &inner, out);
+                }
+            }
+        }
+    }
+
+    let mut out = vec![];
+    walk(&file.root, &[], &mut out);
+    out
+}
+
+/// A part's picture: its model's, or its definition's.
+pub(super) fn part_thing(part: &Part) -> thumbs::Thing {
+    match part.alternative {
+        Alternative::Mesh(_) => thumbs::Thing::Model(part.file.clone()),
+        Alternative::Reference { .. } => thumbs::Thing::Definition(part.file.clone()),
+    }
+}
+
+/// The card that takes a slot's part off: true when clicked.
+fn nothing_card(selected: bool, uid: &str) -> bool {
+    let line = gui::text_line_height_with_spacing();
+    let at = gui::cursor_screen_pos();
+    let clicked = gui::selectable_sized(&format!("##nothing{uid}"), selected, 0, v2(BIG, BIG + line));
+    let dl = gui::window_draw_list();
+    let (pmin, pmax) = (v2(at.x + 2.0, at.y + 2.0), v2(at.x + BIG - 2.0, at.y + BIG - 2.0));
+    dl.rect_filled(pmin, pmax, theme::u32(theme::mix(theme::palette_background(), theme::text(), 0.07)), 4.0);
+    let size = gui::calc_text_size(icons::BAN);
+    dl.text(v2(at.x + (BIG - size.x) * 0.5, at.y + (BIG - size.y) * 0.5), theme::u32(theme::dim()), icons::BAN);
+    if selected {
+        dl.rect(pmin, pmax, theme::u32(theme::palette().highlight), 4.0, 2.0);
+    }
+
+    dl.text(v2(at.x + 2.0, at.y + BIG), theme::u32(theme::text()), "Nothing");
+    if gui::is_item_hovered() {
+        gui::set_tooltip("Take it off in the preview (the file keeps the slot's parts).");
+    }
+
+    clicked
+}
+
+/// Lays cards out across the panel, left to right, a new line when the next doesn't fit.
+struct Flow {
+    avail: f32,
+    used: f32,
+}
+
+impl Flow {
+    fn new() -> Self {
+        Self { avail: gui::content_region_avail().x, used: 0.0 }
+    }
+
+    /// Before an item `width` wide.
+    fn place(&mut self, width: f32) {
+        let spacing = gui::item_spacing().x;
+        if self.used > 0.0 && self.used + spacing + width <= self.avail {
+            gui::same_line();
+            self.used += spacing + width;
+        } else {
+            self.used = width;
+        }
+    }
+}
+
+impl UnitTool {
+    pub(super) fn draw_dress(&mut self, e: &mut Editor) -> Vec<Action> {
+        let mut actions = vec![];
+        if !gui::begin("Dress up", None, 0) {
+            gui::end();
+            return actions;
+        }
+
+        let Some(tree) = document(e).map(VmdDocument::tree) else {
+            gui::text_wrapped("Open a unit (the Units panel) or a definition to dress it by body part.");
+            gui::end();
+            return actions;
+        };
+
+        let slots = dress_slots(&tree);
+        if slots.is_empty() {
+            gui::text_wrapped("This definition has no slots for clothes, armour or weapons (a part's own file, or a ship).");
+            gui::end();
+            return actions;
+        }
+
+        // The body parts the definition has, as buttons across the panel.
+        let kinds: Vec<Kind> = Kind::ALL.iter().copied().filter(|k| slots.iter().any(|(_, s)| s == k)).collect();
+        let kind = self.dress_kind.filter(|k| kinds.contains(k)).unwrap_or(kinds[0]);
+        let mut flow = Flow::new();
+        for k in &kinds {
+            let label = k.label();
+            let width = gui::calc_text_size(label).x + 20.0;
+            flow.place(width);
+            if gui::selectable_sized(&format!("{label}##dress_kind"), *k == kind, 0, v2(width, 26.0)) {
+                self.dress_kind = Some(*k);
+                self.dress_slot = None;
+                if let Some((p, _)) = slots.iter().find(|(_, s)| s == k) {
+                    actions.push(Action::Select(Some(p.clone())));
+                }
+            }
+        }
+
+        let surprise = format!("{} Surprise me", icons::SPARKLES);
+        flow.place(gui::button_width(&surprise));
+        if gui::button(&surprise) {
+            // Another soldier of the definition: a seed from the clock, the slots' own picks (what was tried on stays).
+            let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.subsec_nanos());
+            self.seed = u64::from(nanos % 100_000) + 1;
+            self.pins.slots.clear();
+        }
+
+        if gui::is_item_hovered() {
+            gui::set_tooltip("Another soldier: each slot picks again (a new seed).");
+        }
+
+        // The kind's slot; several of one kind (a torso and an armour slot) are picked between.
+        let mine: Vec<&NodePath> = slots.iter().filter(|(_, k)| *k == kind).map(|(p, _)| p).collect();
+        let path = self.dress_slot.clone().filter(|p| mine.contains(&p)).unwrap_or_else(|| mine[0].clone());
+        if mine.len() > 1 {
+            gui::text_disabled("Slot:");
+            for p in &mine {
+                let Some(Node::Slot(s)) = tree.node(p) else { continue };
+                gui::same_line();
+                if gui::radio_button(&format!("{}##dress_slot{p:?}", s.name), **p == path) {
+                    self.dress_slot = Some((*p).clone());
+                    actions.push(Action::Select(Some((*p).clone())));
+                }
+            }
+        }
+
+        let Some(Node::Slot(slot)) = tree.node(&path) else {
+            gui::end();
+            return actions;
+        };
+
+        // What the slot wears now: a click shows one, again lets the seed pick; Nothing takes it off.
+        gui::separator_text(&format!("Wearing ({})", slot.name));
+        let pin = self.pins.slots.get(&path).copied();
+        let mut flow = Flow::new();
+        flow.place(BIG);
+        if nothing_card(pin == Some(SlotPin::Off), "dress") {
+            if pin == Some(SlotPin::Off) {
+                self.pins.slots.remove(&path);
+            } else {
+                self.pins.slots.insert(path.clone(), SlotPin::Off);
+            }
+        }
+
+        for (k, a) in slot.alternatives.iter().enumerate() {
+            let mut at = path.clone();
+            at.push(k);
+            flow.place(BIG);
+            let label = match a {
+                Alternative::Mesh(m) => m.model.as_deref().map_or("(group)", file_name).to_owned(),
+                Alternative::Reference { definition, .. } => file_name(definition).to_owned(),
+            };
+            let shown = pin == Some(SlotPin::Alternative(k));
+            if self.cell_sized(e, &thumbs::Thing::Alternative(at), &label, shown, &format!("dress_alt{k}"), BIG).0 {
+                if shown {
+                    self.pins.slots.remove(&path);
+                } else {
+                    self.pins.slots.insert(path.clone(), SlotPin::Alternative(k));
+                }
+            }
+        }
+
+        self.trial_bar(e, &path, slot.element);
+
+        // Every part of the kind in the game, or only what slots of this name hold.
+        gui::separator_text(&format!("Every {} in the game", kind.label().to_lowercase()));
+        let Some(wardrobe) = self.wardrobe.clone() else {
+            gui::text_disabled("Reading the game's definitions...");
+            gui::end();
+            return actions;
+        };
+
+        gui::checkbox(&format!("Only what '{}' slots hold", slot.name), &mut self.dress_only_slot);
+        if gui::is_item_hovered() {
+            gui::set_tooltip("Off: every part of this kind, whatever slot holds it in the game.");
+        }
+
+        gui::same_line();
+        let filter = self.combo_filters.entry("dress#filter".to_owned()).or_default();
+        gui::set_next_item_width(-1.0);
+        gui::input_text("##dress_filter", Some("filter: words in any order"), filter, 128, 0);
+        let words: Vec<String> = filter.split_whitespace().map(str::to_lowercase).collect();
+        let all: Vec<(&Part, usize)> =
+            if self.dress_only_slot { wardrobe.parts(&slot.name).iter().map(|p| (p, p.count)).collect() } else { wardrobe.of_kind(kind) };
+        let shown: Vec<(&Part, usize)> = all.iter().copied().filter(|(p, _)| wce_editor::pickers::matches(&p.file, &words)).collect();
+        gui::text_disabled(&format!("{} of {}, most worn first. A click tries one on.", shown.len(), all.len()));
+        let tried = self.pins.tries.get(&path).map(|a| wce_vfs::normalize(super::tried_file(a)));
+        let cells: Vec<(thumbs::Thing, String, bool)> = shown
+            .iter()
+            .map(|(p, n)| (part_thing(p), format!("{} ({n})", file_name(&p.file)), tried.as_deref() == Some(p.file.as_str())))
+            .collect();
+        if let Some(i) = self.grid_sized(e, &cells, "dress", BIG) {
+            if tried.as_deref() == Some(shown[i].0.file.as_str()) {
+                self.put_back(&path);
+            } else {
+                self.try_on(&path, shown[i].0);
+            }
+        }
+
+        gui::end();
+        actions
+    }
+}

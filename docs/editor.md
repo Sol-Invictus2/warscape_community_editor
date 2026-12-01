@@ -517,6 +517,13 @@ reads it, with a warning, and Save writes that repaired text.
   the slot's probability and in place of its own alternatives; the file doesn't change. *Keep* writes that alternative's element into the
   slot after its own (`Structural::Wear`, one undo entry, the text as the definition it comes from has it), *Keep it alone* in place of
   them, *Put back* ends the trial. The kept part is pinned, so it stays on show.
+- **Dress up** (`dress.rs`, a panel of its own beside the viewport): the open definition by body part, as Unit Maker's dress-up wardrobe.
+  The kinds its slots hold (`wardrobe::kind_of_slot`: a slot name that says one, `clothing`, `helmets`, else the kind most of its
+  alternatives' files are; `props` and `accessories` are Other) as buttons; a kind selects its slot (a choice when it has several) and
+  shows what the slot wears as big pictures (a click shows one; *Nothing* takes it off, both as the Inspector's pins) and every part of
+  that kind in the game, whatever slot holds it (`Wardrobe::of_kind`; or only what slots of its name hold), to try on and keep as the
+  Inspector's wardrobe does (`trial_bar`). *Surprise me*: a new seed, the slots' pins cleared. The Structure panel and the Inspector are
+  unchanged.
 - **Problems**: files the packs don't have (models, decals and the textures of their arrays, references), masks and probabilities out of
   range, attach points nothing has, references that come back to the file. A click selects the node.
 - **The unit's looks (DB)** (Preview panel): the previewed unit's `unit_variants` row for its faction (the definition it wears, *Wear the
@@ -524,7 +531,7 @@ reads it, with a warning, and Save writes that repaired text.
   (`unit_variants_colours`), and Revert. Saved at once (not undoable) as the project's own table files,
   `loose/db/<table>_tables/!wce_unit_tool`; they sort before the game's, so they are read first.
 - While the tool is active the other tools' layers are hidden (`Tool::deactivated` shows them again).
-- Script commands: `unit_preview`, `unit_seed`, `unit_select`, `unit_pin`, `unit_try`, `unit_keep`, `unit_set`, `unit_edit`, `unit_play`, `unit_isolate`,
+- Script commands: `unit_preview`, `unit_seed`, `unit_select`, `unit_pin`, `unit_try`, `unit_keep`, `unit_dress`, `unit_set`, `unit_edit`, `unit_play`, `unit_isolate`,
   `unit_reorder`, `unit_click_part`, `unit_weather`, `unit_grid`, `unit_takes`, `unit_db`, `unit_export`, `unit_ready` (waits for the soldiers), `unit_summary`.
 
 ## Cinematic tool (`wce_cinematic_tool`)

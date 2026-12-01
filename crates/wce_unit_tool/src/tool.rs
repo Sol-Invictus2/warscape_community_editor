@@ -34,6 +34,8 @@ use wce_scene::environment::{EnvironmentParams, read_environment};
 use wce_scene::render_scene::{DocumentId, EntityId, LayerId, Overlay, Payload, SourceRef};
 use wce_vfs::normalize;
 
+#[path = "dress.rs"]
+mod dress;
 #[path = "ship.rs"]
 mod ship;
 #[path = "structure.rs"]
@@ -254,6 +256,15 @@ pub struct UnitTool {
     /// The wardrobe shows parts of this kind only (`None`: all).
     wardrobe_kind: Option<Kind>,
 
+    /// The text of each part tried on (`Pins::tries`), as its definition has it: what Keep writes.
+    tried_raw: HashMap<NodePath, String>,
+
+    /// The Dress up panel's body part, its slot when the definition has several of that kind, and whether it lists only what slots of
+    /// that slot's name hold (else every part of the kind).
+    dress_kind: Option<Kind>,
+    dress_slot: Option<NodePath>,
+    dress_only_slot: bool,
+
     // The filters of the lists and pickers.
     file_filter: String,
     unit_filter: String,
@@ -323,6 +334,10 @@ impl Default for UnitTool {
             wardrobe: None,
             kinds_rx: None,
             wardrobe_kind: None,
+            tried_raw: HashMap::new(),
+            dress_kind: None,
+            dress_slot: None,
+            dress_only_slot: false,
             file_filter: String::new(),
             unit_filter: String::new(),
             combo_filters: BTreeMap::new(),
@@ -2224,48 +2239,7 @@ impl UnitTool {
             return;
         }
 
-        // The part on trial, and what to do with it.
-        if let Some(tried) = self.pins.tries.get(path).map(|a| tried_file(a).to_owned()) {
-            gui::push_text_wrap_pos(0.0);
-            gui::text_colored(
-                theme::palette().highlight,
-                &format!("{} Trying on {}: the file changes only when you keep it.", wce_editor::icons::EYE, file_name(&tried)),
-            );
-            gui::pop_text_wrap_pos();
-            let raw = parts.iter().find(|p| p.file == normalize(&tried)).map(|p| p.raw.clone());
-            let mut keep = None;
-            if gui::button(&format!("{} Keep", wce_editor::icons::CHECK)) {
-                keep = Some(false);
-            }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip(
-                    "Add it to the slot's alternatives, as the definition it comes from has it (tints, decals and slots with it).",
-                );
-            }
-
-            gui::same_line();
-            if gui::button("Keep it alone") {
-                keep = Some(true);
-            }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip("The slot's own alternatives go and every soldier wears this part.");
-            }
-
-            gui::same_line();
-            if gui::button(&format!("{} Put back", wce_editor::icons::UNDO_2)) {
-                self.pins.tries.remove(path);
-            }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip("The slot shows its own parts again; nothing was changed.");
-            }
-
-            if let (Some(only), Some(raw)) = (keep, raw) {
-                self.keep_tried(e, path, elem, raw, &tried, only);
-            }
-        }
+        self.trial_bar(e, path, elem);
 
         // By kind, and words.
         let mut counts: BTreeMap<Kind, usize> = BTreeMap::new();
@@ -2313,10 +2287,65 @@ impl UnitTool {
             .collect();
         if let Some(i) = self.grid(e, &cells, "wardrobe") {
             if tried.as_deref() == Some(shown[i].file.as_str()) {
-                self.pins.tries.remove(path);
+                self.put_back(path);
             } else {
-                self.pins.tries.insert(path.clone(), shown[i].alternative.clone());
+                self.try_on(path, shown[i]);
             }
+        }
+    }
+
+    /// A part tried on in a slot: worn in the preview, kept as its definition has it if the user keeps it.
+    fn try_on(&mut self, path: &NodePath, part: &crate::wardrobe::Part) {
+        self.pins.tries.insert(path.clone(), part.alternative.clone());
+        self.tried_raw.insert(path.clone(), part.raw.clone());
+    }
+
+    /// The slot shows its own parts again.
+    fn put_back(&mut self, path: &NodePath) {
+        self.pins.tries.remove(path);
+        self.tried_raw.remove(path);
+    }
+
+    /// The part on trial in the slot, if any, and what to do with it: Keep, Keep it alone, Put back.
+    fn trial_bar(&mut self, e: &mut Editor, path: &NodePath, elem: usize) {
+        let Some(tried) = self.pins.tries.get(path).map(|a| tried_file(a).to_owned()) else { return };
+        gui::push_text_wrap_pos(0.0);
+        gui::text_colored(
+            theme::palette().highlight,
+            &format!("{} Trying on {}: the file changes only when you keep it.", wce_editor::icons::EYE, file_name(&tried)),
+        );
+        gui::pop_text_wrap_pos();
+        let mut keep = None;
+        if gui::button(&format!("{} Keep##{path:?}", wce_editor::icons::CHECK)) {
+            keep = Some(false);
+        }
+
+        if gui::is_item_hovered() {
+            gui::set_tooltip(
+                "Add it to the slot's alternatives, as the definition it comes from has it (tints, decals and slots with it).",
+            );
+        }
+
+        gui::same_line();
+        if gui::button(&format!("Keep it alone##{path:?}")) {
+            keep = Some(true);
+        }
+
+        if gui::is_item_hovered() {
+            gui::set_tooltip("The slot's own alternatives go and every soldier wears this part.");
+        }
+
+        gui::same_line();
+        if gui::button(&format!("{} Put back##{path:?}", wce_editor::icons::UNDO_2)) {
+            self.put_back(path);
+        }
+
+        if gui::is_item_hovered() {
+            gui::set_tooltip("The slot shows its own parts again; nothing was changed.");
+        }
+
+        if let (Some(only), Some(raw)) = (keep, self.tried_raw.get(path).cloned()) {
+            self.keep_tried(e, path, elem, raw, &tried, only);
         }
     }
 
@@ -2326,7 +2355,7 @@ impl UnitTool {
         match d.structural(&Structural::Wear { raw, name: file_name(file).to_owned(), only }, elem) {
             Ok(_) => {
                 let tree = d.tree();
-                self.pins.tries.remove(path);
+                self.put_back(path);
                 // Pins name places, and with `only` the slot's places changed.
                 if only {
                     self.pins.slots.retain(|p, _| !p.starts_with(path));
@@ -2443,7 +2472,10 @@ impl Tool for UnitTool {
         let (right, center) = gui::dock_builder_split(center, gui::DIR_RIGHT, 0.3);
         let (right_bottom, right_top) = gui::dock_builder_split(right, gui::DIR_DOWN, 0.4);
         let (bottom, center) = gui::dock_builder_split(center, gui::DIR_DOWN, 0.22);
+        // Dress up: a column of its own beside the viewport, as wide as the pictures want.
+        let (dress, center) = gui::dock_builder_split(center, gui::DIR_RIGHT, 0.45);
         gui::dock_builder_dock_window("Viewport", center);
+        gui::dock_builder_dock_window("Dress up", dress);
         gui::dock_builder_dock_window("Structure", left_top);
         gui::dock_builder_dock_window("Unit files", left_bottom);
         gui::dock_builder_dock_window("Units", left_bottom);
@@ -2578,6 +2610,7 @@ impl Tool for UnitTool {
         actions.extend(self.draw_files(e));
         actions.extend(self.draw_units(e));
         actions.extend(self.draw_preview(e));
+        actions.extend(self.draw_dress(e));
         actions.extend(self.draw_problems());
         self.apply(e, actions);
     }
@@ -2844,7 +2877,7 @@ fn register(c: &mut CommandRegistry<Editor>) {
             };
             with_unit(e, |t, e| {
                 if what == "none" {
-                    t.pins.tries.remove(&path);
+                    t.put_back(&path);
                     return ok("");
                 }
 
@@ -2857,8 +2890,9 @@ fn register(c: &mut CommandRegistry<Editor>) {
                     _ => parts.iter().find(|p| p.file == normalize(&what)),
                 };
                 let Some(part) = part else { return fail(format!("no such part among the {} of '{}'", parts.len(), slot.name)) };
-                t.pins.tries.insert(path, part.alternative.clone());
-                ok(part.file.clone())
+                let file = part.file.clone();
+                t.try_on(&path, part);
+                ok(file)
             })
         },
     );
@@ -2874,13 +2908,39 @@ fn register(c: &mut CommandRegistry<Editor>) {
                 let Some(tried) = t.pins.tries.get(&path).map(|a| normalize(tried_file(a))) else { return fail("nothing tried on there") };
                 let Some(tree) = document(e).map(VmdDocument::tree) else { return fail("no definition open") };
                 let Some(Node::Slot(slot)) = tree.node(&path) else { return fail("no slot there") };
-                let raw = t.wardrobe.as_ref().and_then(|w| w.parts(&slot.name).iter().find(|p| p.file == tried).map(|p| p.raw.clone()));
-                let Some(raw) = raw else { return fail("the tried part is not in the slot's wardrobe") };
+                let Some(raw) = t.tried_raw.get(&path).cloned() else { return fail("the tried part has no text to keep") };
                 t.keep_tried(e, &path, slot.element, raw, &tried, only);
                 ok("")
             })
         },
     );
+
+    c.add("unit_dress", "unit_dress [kind]", "the Dress up panel's slots and their kinds, or show a kind (Helmets, Cloaks...)", |e, a| {
+        let want = a.join(" ").to_lowercase();
+        with_unit(e, |t, e| {
+            let Some(tree) = document(e).map(VmdDocument::tree) else { return fail("no definition open") };
+            let slots = dress::dress_slots(&tree);
+            if !want.is_empty() {
+                let Some(kind) = Kind::ALL.iter().copied().find(|k| k.label().to_lowercase().starts_with(&want)) else {
+                    return fail("no such kind");
+                };
+                t.dress_kind = Some(kind);
+                t.dress_slot = None;
+            }
+
+            let lines: Vec<String> = slots
+                .iter()
+                .map(|(p, k)| {
+                    let name = match tree.node(p) {
+                        Some(Node::Slot(s)) => s.name.clone(),
+                        _ => String::new(),
+                    };
+                    format!("{} {name}: {}", p.iter().map(ToString::to_string).collect::<Vec<_>>().join("/"), k.label())
+                })
+                .collect();
+            ok(lines.join("; "))
+        })
+    });
 
     c.add("unit_set", "unit_set <attribute> <value>", "set an attribute of the selected node (one undo entry)", |e, a| {
         let (Some(name), Some(value)) = (a.first().cloned(), a.get(1).cloned()) else { return fail("usage: unit_set <attribute> <value>") };
