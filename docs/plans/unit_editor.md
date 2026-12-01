@@ -139,6 +139,9 @@ a unit picked in Units brings Dress up to the front.
 Install in the game (2026-12-01, Unit Maker's "Install in Attila"): File > Export > Install in the game / Uninstall from the game, the
 export as `wce_units.pack` in the data folder, under the launch pack's rules (marker, not while the game runs, the mod list untouched).
 
+Dress up, Unit Maker's colours and sets (2026-12-01): the shown part's colours as swatches (edit, pin, remove, add); a faction picker
+(the Preview's); sets (outfits) to switch between and copy.
+
 ## What the build found
 
 - **A part's file** (a helmet's, a shield's: most definitions are parts, docs/re/units.md, "Assembly") worn alone floats in the air. `Pins::focus` names the file the paths are in, wherever it is referenced,

@@ -10,13 +10,16 @@
 use wce_editor::editor::Editor;
 use wce_editor::gui::{self, v2};
 use wce_editor::{icons, theme};
-use wce_formats::variant_mesh::{Alternative, Node, NodePath, VariantMesh, VariantMeshFile};
+use wce_formats::variant_mesh::{Alternative, Node, NodePath, Slot, VariantMesh, VariantMeshFile};
 use wce_render::unit_assembly::SlotPin;
 
 use super::{Action, UnitTool, document, file_name, thumbs};
 use crate::document::VmdDocument;
 use crate::wardrobe::{Kind, Part, family, kind_of_slot, pretty};
 use wce_foundation::math::Float3;
+
+/// ImGui's `ColorEditFlags_NoInputs`: the colour as a swatch alone.
+const COLOR_SWATCH: i32 = 1 << 5;
 
 /// The pictures' size, pixels: bigger than the Inspector's, as the panel is for looking.
 const BIG: f32 = 128.0;
@@ -112,7 +115,174 @@ impl Flow {
     }
 }
 
+/// The slot whose alternatives are the definition's sets: the first, from the root, with two or more alternatives that are all groups of
+/// slots (meshes without a model). Its path and the groups' elements.
+pub(super) fn set_slot(file: &VariantMeshFile) -> Option<(NodePath, Vec<usize>)> {
+    fn walk(mesh: &VariantMesh, at: &[usize]) -> Option<(NodePath, Vec<usize>)> {
+        for (i, slot) in mesh.slots.iter().enumerate() {
+            let path: NodePath = at.iter().copied().chain([i]).collect();
+            let groups: Vec<usize> = slot
+                .alternatives
+                .iter()
+                .filter_map(|a| match a {
+                    Alternative::Mesh(m) if m.model.as_deref().is_none_or(|m| m.trim().is_empty()) && !m.slots.is_empty() => {
+                        Some(m.element)
+                    }
+                    _ => None,
+                })
+                .collect();
+            if groups.len() >= 2 && groups.len() == slot.alternatives.len() {
+                return Some((path, groups));
+            }
+
+            for (j, a) in slot.alternatives.iter().enumerate() {
+                if let Alternative::Mesh(m) = a {
+                    let inner: NodePath = path.iter().copied().chain([j]).collect();
+                    if let Some(found) = walk(m, &inner) {
+                        return Some(found);
+                    }
+                }
+            }
+        }
+
+        None
+    }
+
+    walk(&file.root, &[])
+}
+
+/// The slot holding a definition's one group of body slots (`base` with its group): where a second set goes.
+fn group_slot(file: &VariantMeshFile) -> Option<(NodePath, usize)> {
+    let slots = dress_slots(file);
+    let first = slots.first()?.0.clone();
+    // The body slots' group is the alternative just above them; its slot is above that.
+    (first.len() >= 3).then(|| first[..first.len() - 2].to_vec()).and_then(|slot| match file.node(&slot) {
+        Some(Node::Slot(s)) if s.alternatives.len() == 1 => match &s.alternatives[0] {
+            Alternative::Mesh(m) if m.model.as_deref().is_none_or(|m| m.trim().is_empty()) => Some((slot, m.element)),
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
 impl UnitTool {
+    /// The set shown, copied as a new set (one undo entry) and shown.
+    pub(super) fn copy_set(&mut self, e: &mut Editor, set_path: &NodePath, group: usize) {
+        let Some(d) = document(e) else { return };
+        match d.structural(&crate::document::Structural::Duplicate, group) {
+            Ok(Some(new)) => {
+                let tree = d.tree();
+                if let Some(at) = tree.path_of(new) {
+                    // Pins name places, and the sets after the copy moved.
+                    self.pins.slots.retain(|p, _| !p.starts_with(set_path) || p.len() == set_path.len());
+                    self.pins.slots.insert(set_path.clone(), SlotPin::Alternative(at.last().copied().unwrap_or_default()));
+                    self.dress_slot = None;
+                }
+            }
+
+            Ok(None) => {}
+            Err(error) => e.status(&error, true),
+        }
+    }
+
+    /// A definition with one group of body slots gets a second, a copy of it: Set 1 and Set 2. False when it has no such group.
+    pub(super) fn make_sets(&mut self, e: &mut Editor, tree: &VariantMeshFile) -> bool {
+        let Some((slot, group)) = group_slot(tree) else {
+            e.status("this definition's body slots are not in a group of their own: no sets to make", true);
+            return false;
+        };
+        self.copy_set(e, &slot, group);
+        true
+    }
+
+    /// The colours (tints) of the part the slot shows (the one clicked, or its only one): change, add, remove, show. A part from another
+    /// definition has its colours there: a button opens it on the same unit.
+    fn draw_colours(&mut self, e: &mut Editor, path: &NodePath, slot: &Slot, pin: Option<SlotPin>, actions: &mut Vec<Action>) {
+        let k = match pin {
+            Some(SlotPin::Alternative(k)) => k,
+            _ if slot.alternatives.len() == 1 => 0,
+            _ => {
+                if !slot.alternatives.is_empty() {
+                    gui::text_disabled("Click a part above to change its colours.");
+                }
+
+                return;
+            }
+        };
+        let Some(alternative) = slot.alternatives.get(k) else { return };
+        let mesh = match alternative {
+            Alternative::Mesh(m) if m.model.is_some() => m,
+            Alternative::Reference { definition, .. } => {
+                gui::text_disabled(&format!("Colours: in the file of {}.", pretty(definition)));
+                gui::same_line();
+                if gui::small_button("Open it##dress_colours") {
+                    actions.push(Action::OpenOn(wce_vfs::normalize(definition), self.unit.clone(), self.faction.clone()));
+                }
+
+                return;
+            }
+
+            Alternative::Mesh(_) => return,
+        };
+        let mut at = path.clone();
+        at.push(k);
+        let Some(d) = document(e) else { return };
+        gui::text_disabled(&format!("Colours of {}:", mesh.model.as_deref().map(pretty).unwrap_or_default()));
+        let mut remove = None;
+        for (t, tint) in mesh.tints.iter().enumerate() {
+            gui::same_line();
+            gui::push_id_int(t as i32);
+            let mut rgb = [tint.red, tint.green, tint.blue];
+            // A swatch: a click opens the picker.
+            if gui::color_edit3("##dress_tint", &mut rgb, COLOR_SWATCH) {
+                for (c, name) in ["red", "green", "blue"].iter().enumerate() {
+                    d.set_value(tint.element, name, &super::number(rgb[c]), super::gesture(tint.element, "rgb"));
+                }
+            }
+
+            if gui::is_item_deactivated_after_edit() {
+                d.break_merge();
+            }
+
+            if gui::begin_popup_context_item("##dress_tint_menu") {
+                let shown = self.pins.tints.get(&at) == Some(&t);
+                if gui::menu_item(if shown { "Let the soldiers pick" } else { "Every soldier wears this one" }, None, shown, true) {
+                    if shown {
+                        self.pins.tints.remove(&at);
+                    } else {
+                        self.pins.tints.insert(at.clone(), t);
+                    }
+                }
+
+                if gui::menu_item("Remove this colour", None, false, true) {
+                    remove = Some(tint.element);
+                }
+
+                gui::end_popup();
+            }
+
+            if gui::is_item_hovered() {
+                gui::set_tooltip("Click to change it; right-click for more. With several colours, each soldier wears one of them.");
+            }
+
+            gui::pop_id();
+        }
+
+        if let Some(t) = remove {
+            let _ = d.structural(&crate::document::Structural::Remove, t);
+            self.pins.tints.remove(&at);
+        }
+
+        gui::same_line();
+        if gui::small_button(&format!("{} Colour##dress_add_tint", icons::PLUS)) {
+            let _ = d.structural(&crate::document::Structural::AddTint, mesh.element);
+        }
+
+        if gui::is_item_hovered() {
+            gui::set_tooltip("Another colour for this part (white to start): each soldier wears one of its colours.");
+        }
+    }
+
     /// A slot for a kind of part, beside the definition's other body slots (in `base`'s group, as units have them), named and hung from
     /// the attach point the game's slots of that kind most have ([`crate::wardrobe::Wardrobe::usual_slot`]); one undo entry. It is shown
     /// at once, empty, its wardrobe below.
@@ -198,6 +368,23 @@ impl UnitTool {
             }
         }
 
+        // The faction whose colours the soldiers wear (the Preview panel's Faction: its row of unit_variants too, when it has one).
+        if let Some(c) = self.catalog.clone() {
+            let mut factions: Vec<String> = c.colours.keys().cloned().collect();
+            factions.sort();
+            let faction = self.faction.clone();
+            gui::text_disabled("Faction colours:");
+            gui::same_line();
+            gui::set_next_item_width(260.0);
+            if let Some(f) =
+                self.combo("##dress_faction", "Whose colours the soldiers wear, as the Preview panel's Faction.", &faction, &factions)
+            {
+                let path = document(e).map(|d| d.source().vfs_path.clone()).unwrap_or_default();
+                let unit = self.unit.clone();
+                self.set_preview(e, &path, unit, f);
+            }
+        }
+
         gui::text_disabled("Pick a body part, then click a picture to try it on. Keep it, or Put back.");
 
         // A mounted unit: its soldier or its mount, each its own definition, opened on the same unit (asked about first when the open one has
@@ -226,7 +413,48 @@ impl UnitTool {
             gui::separator();
         }
 
-        let slots = dress_slots(&tree);
+        let mut slots = dress_slots(&tree);
+
+        // Sets (outfits): a slot whose alternatives are groups of slots (`base` with a set of clothes in each) shows one of them; the body
+        // parts are that set's. A set is chosen as a pin of that slot, as the Inspector's alternatives are.
+        if let Some((set_path, groups)) = set_slot(&tree) {
+            let set = match self.pins.slots.get(&set_path) {
+                Some(SlotPin::Alternative(k)) => (*k).min(groups.len() - 1),
+                _ => 0,
+            };
+            self.pins.slots.insert(set_path.clone(), SlotPin::Alternative(set));
+            let depth = set_path.len();
+            slots.retain(|(p, _)| !(p.starts_with(&set_path) && p.len() > depth && p[depth] != set));
+            gui::text_disabled("Set:");
+            for k in 0..groups.len() {
+                gui::same_line();
+                if gui::selectable_sized(&format!("Set {}##dress_set", k + 1), k == set, 0, v2(52.0, 22.0)) {
+                    self.pins.slots.insert(set_path.clone(), SlotPin::Alternative(k));
+                    self.dress_slot = None;
+                }
+            }
+
+            if gui::is_item_hovered() {
+                gui::set_tooltip("The outfits of this definition: soldiers wear one of them each. Dress the one shown.");
+            }
+
+            gui::same_line();
+            if gui::small_button(&format!("{} New set##dress_set", icons::PLUS)) {
+                self.copy_set(e, &set_path, groups[set]);
+                gui::end();
+                return actions;
+            }
+
+            if gui::is_item_hovered() {
+                gui::set_tooltip("A copy of the set shown, as a new outfit: soldiers wear one set or the other.");
+            }
+        } else if gui::small_button(&format!("{} New set##dress_set", icons::PLUS)) && self.make_sets(e, &tree) {
+            gui::end();
+            return actions;
+        } else if gui::is_item_hovered() {
+            gui::set_tooltip("A second outfit: the definition's clothes become Set 1, and Set 2 starts as a copy of them.");
+        }
+
         if slots.is_empty() {
             gui::text_wrapped("This definition has no slots for clothes, armour or weapons (a part's own file, or a ship).");
             gui::end();
@@ -360,6 +588,7 @@ impl UnitTool {
             }
         }
 
+        self.draw_colours(e, &path, slot, pin, &mut actions);
         self.trial_bar(e, &path, slot.element);
 
         // Every part of the kind in the game, or only what slots of this name hold.

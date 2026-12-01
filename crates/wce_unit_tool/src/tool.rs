@@ -2998,6 +2998,32 @@ fn register(c: &mut CommandRegistry<Editor>) {
 
                 let Some(tree) = document(e).map(VmdDocument::tree) else { return fail("no definition open") };
                 let slots = dress::dress_slots(&tree);
+                if want == "newset" {
+                    return match dress::set_slot(&tree) {
+                        Some((set_path, groups)) => {
+                            let set = match t.pins.slots.get(&set_path) {
+                                Some(SlotPin::Alternative(k)) => (*k).min(groups.len() - 1),
+                                _ => 0,
+                            };
+                            t.copy_set(e, &set_path, groups[set]);
+                            ok(format!("{} sets", groups.len() + 1))
+                        }
+
+                        None if t.make_sets(e, &tree) => ok("2 sets"),
+                        None => fail("no group of body slots to make sets of"),
+                    };
+                }
+
+                if let Some(n) = want.strip_prefix("set ").and_then(|n| n.trim().parse::<usize>().ok()) {
+                    let Some((set_path, groups)) = dress::set_slot(&tree) else { return fail("the definition has no sets") };
+                    if n == 0 || n > groups.len() {
+                        return fail(format!("sets 1 to {}", groups.len()));
+                    }
+
+                    t.pins.slots.insert(set_path, SlotPin::Alternative(n - 1));
+                    return ok(format!("set {n} of {}", groups.len()));
+                }
+
                 if let Some(what) = want.strip_prefix("add ") {
                     let Some(kind) = Kind::ALL.iter().copied().find(|k| k.label().to_lowercase().starts_with(what)) else {
                         return fail("no such kind");
